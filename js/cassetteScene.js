@@ -240,10 +240,11 @@ export function createCassetteStage({
         color: '#0B0D12',
         roughness: 0.14,
         metalness: 0.08,
+        transmission: 0,
         clearcoat: 0.85,
         clearcoatRoughness: 0.11,
         transparent: true,
-        opacity: 0.76,
+        opacity: 0.78,
         depthWrite: false,
       })
     );
@@ -255,6 +256,7 @@ export function createCassetteStage({
         color: '#0D1017',
         roughness: 0.42,
         metalness: 0.06,
+        transmission: 0,
         clearcoat: 0.25,
       })
     );
@@ -265,7 +267,9 @@ export function createCassetteStage({
       new THREE.MeshPhysicalMaterial({
         color: '#E6F2FF',
         roughness: 0.08,
+        transmission: 0,
         clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
         transparent: true,
         opacity: 0.34,
         depthWrite: false,
@@ -318,6 +322,7 @@ export function createCassetteStage({
   // IBL into olive-khaki, while keeping internal tape packs, reels, ribs, and nylon rollers crisp.
   const matFrontShell = trackMat(matShell.clone());
   matFrontShell.color.set('#04060A');
+  matFrontShell.transmission = 0;
   matFrontShell.clearcoat = 0.65;
   matFrontShell.clearcoatRoughness = 0.10;
   matFrontShell.roughness = 0.16;
@@ -328,6 +333,7 @@ export function createCassetteStage({
 
   const matRimShell = trackMat(matShell.clone());
   matRimShell.color.set('#05070C');
+  matRimShell.transmission = 0;
   matRimShell.clearcoat = 0.88;
   matRimShell.clearcoatRoughness = 0.09;
   matRimShell.roughness = 0.14;
@@ -342,6 +348,7 @@ export function createCassetteStage({
       color: '#030408',
       roughness: 0.62,
       metalness: 0.03,
+      transmission: 0,
       clearcoat: 0.04,
       clearcoatRoughness: 0.40,
       transparent: true,
@@ -358,6 +365,7 @@ export function createCassetteStage({
       color: '#0A0E16',
       roughness: 0.12,
       metalness: 0.04,
+      transmission: 0,
       clearcoat: 0.4,
       transparent: true,
       opacity: 0.18,
@@ -2034,6 +2042,36 @@ export function createCassetteStage({
     updateSparks(delta, elapsed, energy, entranceFactor);
   }
 
+  /**
+   * Positions the complete 3D cassette, auras, and rewind sparks squarely inside the camera
+   * frustum with non-zero visibility so GPU pre-warm compiles every Act 2 pipeline & uploads
+   * every texture behind the preloader curtain.
+   */
+  function prepareForWarmup() {
+    if (isDisposed) return;
+    heroDist = 3.55;
+    syncStageToCamera();
+    applyTapeTransfer(0.5);
+    updateSparks(0.016, 0.5, 0.5, 1.0);
+    cassettePivot.position.set(0, 0, 0);
+    cassettePivot.rotation.set(-0.04, 0.06, 0);
+    cassetteModel.scale.setScalar(heroScale);
+    auraSprite.visible = true;
+    sparkPoints.visible = true;
+    auraMat.opacity = 0.25;
+    windowGlowMat.opacity = 0.25;
+    sparkMat.opacity = 0.6;
+    frontKeyLight.intensity = 1.4;
+    internalGlowLight.intensity = 0.9;
+    rimSweepLight.intensity = 1.0;
+    stageRoot.visible = true;
+    stageRoot.updateMatrixWorld(true);
+  }
+
+  function restoreAfterWarmup() {
+    hide();
+  }
+
   function dispose() {
     if (isDisposed) return;
     isDisposed = true;
@@ -2061,6 +2099,8 @@ export function createCassetteStage({
 
   return {
     group: stageRoot,
+    prepareForWarmup,
+    restoreAfterWarmup,
     show,
     setRewindProgress,
     handlePointerDown,

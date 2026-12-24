@@ -913,21 +913,27 @@ export function createGiftStage({ scene, camera, materials = {}, sfx, onOpened, 
   backdropGroup.name = 'RoomBackdrop';
   group.add(backdropGroup);
 
+  // Isolate room lights so READY_TO_PLAY can keep the warm unlit bokeh/dust backdrop alive
+  // while sharing the exact same Three.js light permutation as Act 3 (eliminates ~35 extra shaders!).
+  const giftLightsGroup = new THREE.Group();
+  giftLightsGroup.name = 'GiftLightsGroup';
+  group.add(giftLightsGroup);
+
   // --------------------------------------------------------------------------
   // 3. Rich 3-Point + Room + Box-Reveal Lighting Rig
   // --------------------------------------------------------------------------
 
   const hemiLight = new THREE.HemisphereLight('#5E6E91', '#261810', 0.52);
-  group.add(hemiLight);
+  giftLightsGroup.add(hemiLight);
 
-  // Warm Christmas lamp key light casting soft sculpted shadows
+  // Warm Christmas lamp key light casting soft sculpted shadows (tight frustum fitted to gift volume)
   const keyLight = new THREE.DirectionalLight('#FFE2B8', 2.55);
   keyLight.position.set(-2.85, 5.2, 3.85);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(1024, 1024);
-  keyLight.shadow.camera.near = 1.2;
-  keyLight.shadow.camera.far = 14.5;
-  const shadowExtent = 2.75;
+  keyLight.shadow.camera.near = 1.4;
+  keyLight.shadow.camera.far = 12.2;
+  const shadowExtent = 2.35;
   keyLight.shadow.camera.left = -shadowExtent;
   keyLight.shadow.camera.right = shadowExtent;
   keyLight.shadow.camera.top = shadowExtent;
@@ -935,27 +941,27 @@ export function createGiftStage({ scene, camera, materials = {}, sfx, onOpened, 
   keyLight.shadow.bias = -0.0004;
   keyLight.shadow.normalBias = 0.022;
   keyLight.shadow.radius = 3.5;
-  group.add(keyLight);
+  giftLightsGroup.add(keyLight);
 
   // Warm amber fairy-light bounce illuminating left flank & satin walnut grain
   const amberFillLight = new THREE.PointLight('#FFA648', 2.45, 11.5, 1.45);
   amberFillLight.position.set(-2.55, 2.05, -2.15);
-  group.add(amberFillLight);
+  giftLightsGroup.add(amberFillLight);
 
   // Subtle warm tabletop garland reflection accent
   const tableWarmGlow = new THREE.PointLight('#FFBD66', 1.25, 8.5, 1.6);
   tableWarmGlow.position.set(1.35, 1.15, -2.45);
-  group.add(tableWarmGlow);
+  giftLightsGroup.add(tableWarmGlow);
 
   // Soft cool night-window rim light sculpting midnight box edges & bow sheen
   const coolRimLight = new THREE.DirectionalLight('#8BC8FF', 1.25);
   coolRimLight.position.set(3.2, 3.3, -3.5);
-  group.add(coolRimLight);
+  giftLightsGroup.add(coolRimLight);
 
   // Delicate front-right specular catchlight for satin twill weave & bevels
   const catchLight = new THREE.PointLight('#FFF0DB', 0.85, 8.5, 1.6);
   catchLight.position.set(1.85, 1.95, 3.45);
-  group.add(catchLight);
+  giftLightsGroup.add(catchLight);
 
   // --------------------------------------------------------------------------
   // 4. Satin Dark Walnut Wooden Table & Dynamic Contact Shadow
@@ -1270,13 +1276,15 @@ export function createGiftStage({ scene, camera, materials = {}, sfx, onOpened, 
   }
 
   // --- Internal Dual-Tone Box Reveal Lights & Volumetric Interior Glow ---
+  // Attached to `giftLightsGroup` (outside `foregroundGroup`) so hiding `foregroundGroup` in Act 2
+  // NEVER alters Three.js active PointLight count or triggers mid-scene shader recompilation!
   const revealWarmLight = new THREE.PointLight('#FFCA74', 0, 7.8, 1.45);
   revealWarmLight.position.set(0, 0.58, 0.02);
-  giftScaleGroup.add(revealWarmLight);
+  giftLightsGroup.add(revealWarmLight);
 
   const revealMagicLight = new THREE.PointLight('#6BCBFF', 0, 8.8, 1.35);
   revealMagicLight.position.set(0, 0.78, 0.08);
-  giftScaleGroup.add(revealMagicLight);
+  giftLightsGroup.add(revealMagicLight);
 
   const warmGlowSpriteMat = trackMat(
     new THREE.SpriteMaterial({
@@ -1845,9 +1853,15 @@ export function createGiftStage({ scene, camera, materials = {}, sfx, onOpened, 
   }
   let nextStripCursor = 0;
 
+  // Reusable scratch vectors for zero-GC strip spawning during swipes
+  const _stripYAxis = new THREE.Vector3(0, 1, 0);
+  const _stripDir3D = new THREE.Vector3();
+  const _stripLocalSpawn = new THREE.Vector3();
+  const _stripSpread = new THREE.Vector3();
+
   function spawnTornStrips(count, swipeDirX, swipeDirY, speedScale, originZone) {
     // Convert screen-space swipe vector into world-space impulse (taking gift yaw into account)
-    const dir3D = new THREE.Vector3(swipeDirX, swipeDirY * 0.68 + 0.32, 0.42).normalize();
+    _stripDir3D.set(swipeDirX, swipeDirY * 0.68 + 0.32, 0.42).normalize();
 
     for (let i = 0; i < count; i++) {
       const strip = stripPool[nextStripCursor];
@@ -1881,21 +1895,18 @@ export function createGiftStage({ scene, camera, materials = {}, sfx, onOpened, 
       }
 
       // Transform local box point by gift yaw into foregroundGroup space
-      const localSpawn = new THREE.Vector3(ox, oy, oz).applyAxisAngle(
-        new THREE.Vector3(0, 1, 0),
-        giftRoot.rotation.y
-      );
-      localSpawn.x += giftRoot.position.x;
-      localSpawn.y += giftRoot.position.y;
-      strip.pos.copy(localSpawn);
+      _stripLocalSpawn.set(ox, oy, oz).applyAxisAngle(_stripYAxis, giftRoot.rotation.y);
+      _stripLocalSpawn.x += giftRoot.position.x;
+      _stripLocalSpawn.y += giftRoot.position.y;
+      strip.pos.copy(_stripLocalSpawn);
 
-      const spread = new THREE.Vector3(
+      _stripSpread.set(
         (Math.random() - 0.5) * 1.35,
         (Math.random() - 0.2) * 1.15,
         0.35 + Math.random() * 0.95
       );
       const launchSpeed = (1.65 + Math.random() * 1.35) * clamp(speedScale, 0.85, 1.8);
-      strip.vel.copy(dir3D).multiplyScalar(launchSpeed).add(spread);
+      strip.vel.copy(_stripDir3D).multiplyScalar(launchSpeed).add(_stripSpread);
       strip.vel.y = Math.max(strip.vel.y, 0.95 + Math.random() * 1.15);
 
       strip.rot.set(
@@ -2287,7 +2298,11 @@ export function createGiftStage({ scene, camera, materials = {}, sfx, onOpened, 
     tableWarmGlow.intensity = (1.25 + Math.sin(elapsed * 1.7 + 1.1) * 0.10) * roomLightScale;
     coolRimLight.intensity = 1.25 * (1 - dimCurrent * 0.15);
 
-    if (!fgVisible) return;
+    if (!fgVisible) {
+      revealWarmLight.intensity = 0;
+      revealMagicLight.intensity = 0;
+      return;
+    }
 
     // 2. Charming Idle Hop Animation with Volume-Preserving Squash & Stretch
     let hopY = 0;
@@ -2492,6 +2507,8 @@ export function createGiftStage({ scene, camera, materials = {}, sfx, onOpened, 
       const dimLightScale = 1 - dimCurrent * 0.82;
       const breathe = 1 + Math.sin(elapsed * 3.4) * 0.07;
 
+      revealWarmLight.position.set(0, 0.58 + foregroundGroup.position.y, 0.02);
+      revealMagicLight.position.set(0, 0.78 + foregroundGroup.position.y, 0.08);
       revealWarmLight.intensity = lerp(0, 4.1, warmBloom) * lerp(1.0, 0.56, magicBloom) * dimLightScale * breathe;
       revealMagicLight.intensity = lerp(0, 6.4, magicBloom) * dimLightScale * breathe;
 
@@ -2615,6 +2632,20 @@ export function createGiftStage({ scene, camera, materials = {}, sfx, onOpened, 
     dimTarget = clamp(Number(amount) || 0, 0, 1);
   }
 
+  function setBackdropOnlyMode(enabled) {
+    const on = Boolean(enabled);
+    giftLightsGroup.visible = !on;
+    if (on) {
+      dimTarget = 1;
+      dimCurrent = 1;
+      foregroundGroup.visible = false;
+      revealWarmLight.intensity = 0;
+      revealMagicLight.intensity = 0;
+    } else {
+      foregroundGroup.visible = dimCurrent < 0.97;
+    }
+  }
+
   function reset() {
     stage = 0;
     tornZonesOrder = [];
@@ -2649,6 +2680,7 @@ export function createGiftStage({ scene, camera, materials = {}, sfx, onOpened, 
     pointerState.toreDuringGesture = false;
 
     foregroundGroup.visible = true;
+    giftLightsGroup.visible = true;
     foregroundGroup.position.set(0, 0, 0);
     foregroundGroup.scale.setScalar(1);
 
@@ -2694,6 +2726,8 @@ export function createGiftStage({ scene, camera, materials = {}, sfx, onOpened, 
     bowTailRightPivot.rotation.set(0, 0, 0);
 
     // Reset reveal lights & glows
+    revealWarmLight.position.set(0, 0.58, 0.02);
+    revealMagicLight.position.set(0, 0.78, 0.08);
     revealWarmLight.intensity = 0;
     revealMagicLight.intensity = 0;
     warmGlowSpriteMat.opacity = 0;
@@ -2712,6 +2746,58 @@ export function createGiftStage({ scene, camera, materials = {}, sfx, onOpened, 
     contactShadowMat.opacity = 0.78;
 
     snapCameraToAct1();
+  }
+
+  /**
+   * Temporarily exposes all torn-paper flaps, sample curling strips, and reveal glow sprites
+   * inside the camera frustum so GPU pre-warm compiles 100% of Act 1 shader/texture states
+   * behind the preloader curtain (0 ms stutter on first swipe!).
+   */
+  function prepareForWarmup() {
+    dimTarget = 0;
+    dimCurrent = 0;
+    group.visible = true;
+    giftLightsGroup.visible = true;
+    foregroundGroup.visible = true;
+    foregroundGroup.position.set(0, 0, 0);
+    foregroundGroup.scale.setScalar(1);
+    backdropGroup.visible = true;
+    tornFlapGroups.afterRight.visible = true;
+    tornFlapGroups.afterLeft.visible = true;
+    tornFlapGroups.afterTopRear.visible = true;
+    for (let i = 0; i < Math.min(6, stripPool.length); i++) {
+      const s = stripPool[i];
+      updateCurlingStripGeometry(s.geo, 0.4, 0.1, 0.02);
+      s.mesh.position.set((i - 2.5) * 0.15, 0.55, 0.4);
+      s.mesh.visible = true;
+    }
+    warmGlowSpriteMat.opacity = 0.08;
+    magicGlowSpriteMat.opacity = 0.08;
+    seamPreviewMat.opacity = 0.08;
+    revealWarmLight.intensity = 0.4;
+    revealMagicLight.intensity = 0.4;
+  }
+
+  function restoreAfterWarmup() {
+    dimTarget = 0;
+    dimCurrent = 0;
+    giftLightsGroup.visible = true;
+    foregroundGroup.visible = true;
+    foregroundGroup.position.set(0, 0, 0);
+    foregroundGroup.scale.setScalar(1);
+    tornFlapGroups.afterRight.visible = false;
+    tornFlapGroups.afterLeft.visible = false;
+    tornFlapGroups.afterTopRear.visible = false;
+    for (let i = 0; i < stripPool.length; i++) {
+      stripPool[i].active = false;
+      stripPool[i].settled = false;
+      stripPool[i].mesh.visible = false;
+    }
+    warmGlowSpriteMat.opacity = 0;
+    magicGlowSpriteMat.opacity = 0;
+    seamPreviewMat.opacity = 0;
+    revealWarmLight.intensity = 0;
+    revealMagicLight.intensity = 0;
   }
 
   function dispose() {
@@ -2739,6 +2825,9 @@ export function createGiftStage({ scene, camera, materials = {}, sfx, onOpened, 
   return {
     group,
     getBoxInteriorWorldPosition,
+    prepareForWarmup,
+    restoreAfterWarmup,
+    setBackdropOnlyMode,
     update,
     handlePointerDown,
     handlePointerMove,

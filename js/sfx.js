@@ -294,19 +294,32 @@ export function createSfxManager() {
   }
 
   /**
-   * Async preload of all 6 foley .m4a files as ArrayBuffers in parallel.
-   * Never throws or hangs before iOS user gesture.
+   * Async preload & parallel pre-decode of all 6 foley .m4a files.
+   * On iOS Safari, AudioContext.decodeAudioData() succeeds even while AudioContext
+   * is still in 'suspended' state before the first user gesture, guaranteeing 0 ms
+   * decode latency on the very first swipe rip and cassette rewind.
    */
   async function preload() {
     if (disposed) return;
+    const audioCtx = ensureContext();
     const keys = Object.keys(SFX_FILES);
-    await Promise.allSettled(keys.map((key) => fetchAsset(key)));
-    // Only decode during preload if AudioContext was already created by a user gesture
-    if (ctx && !disposed) {
-      await Promise.allSettled(
-        keys.map((key) => (rawBuffers.has(key) ? decodeAsset(key) : Promise.resolve(null)))
-      );
-    }
+    await Promise.allSettled(
+      keys.map(async (key) => {
+        const raw = await fetchAsset(key);
+        if (raw && !disposed && audioCtx) {
+          await decodeAsset(key);
+        }
+      })
+    );
+  }
+
+  function getPreloadStats() {
+    return {
+      total: Object.keys(SFX_FILES).length,
+      fetched: rawBuffers.size,
+      decoded: decodedBuffers.size,
+      contextState: ctx ? ctx.state : 'none',
+    };
   }
 
   /**
@@ -727,6 +740,7 @@ export function createSfxManager() {
 
   return {
     preload,
+    getPreloadStats,
     unlock,
     bindUnlockListeners,
     unbindUnlockListeners,

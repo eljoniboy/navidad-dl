@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#06070C" id="theme-color-meta">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="format-detection" content="telephone=no">
@@ -17,6 +18,15 @@
       touch-action: none;
     }
   </style>
+  <link rel="modulepreload" href="./vendor/three.core.js">
+  <link rel="modulepreload" href="./vendor/three.module.js">
+  <link rel="modulepreload" href="./js/app.js">
+  <link rel="modulepreload" href="./js/preloader.js">
+  <link rel="modulepreload" href="./js/materials.js">
+  <link rel="modulepreload" href="./js/sfx.js">
+  <link rel="modulepreload" href="./js/giftScene.js">
+  <link rel="modulepreload" href="./js/cassetteScene.js">
+  <link rel="modulepreload" href="./js/projectionStage.js">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -37,7 +47,7 @@
           src="./assets/teaser.mp4"
           playsinline
           webkit-playsinline
-          preload="auto"
+          preload="metadata"
           disablepictureinpicture
           controlslist="nodownload noplaybackrate noremoteplayback"
         ></video>

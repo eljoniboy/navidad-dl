@@ -45,10 +45,10 @@ function tileableValueNoise(x, y, px, py, seed) {
   const u = fade(xf);
   const v = fade(yf);
 
-  const x0 = ((xi % px) + px) % px;
-  const x1 = (x0 + 1) % px;
-  const y0 = ((yi % py) + py) % py;
-  const y1 = (y0 + 1) % py;
+  const x0 = xi >= 0 ? (xi < px ? xi : xi % px) : ((xi % px) + px) % px;
+  const x1 = x0 + 1 === px ? 0 : x0 + 1;
+  const y0 = yi >= 0 ? (yi < py ? yi : yi % py) : ((yi % py) + py) % py;
+  const y1 = y0 + 1 === py ? 0 : y0 + 1;
 
   const a = hash2D(x0, y0, seed);
   const b = hash2D(x1, y0, seed);
@@ -108,7 +108,7 @@ function configureTexture(tex, {
   wrap = THREE.RepeatWrapping,
   repeatX = 1,
   repeatY = 1,
-  anisotropy = 4,
+  anisotropy = 1,
 } = {}) {
   tex.colorSpace = colorSpace;
   tex.wrapS = wrap;
@@ -125,6 +125,7 @@ function configureTexture(tex, {
 /**
  * Converts a normalized [0..1] scalar height field into a seamless tangent-space
  * Sobel normal map CanvasTexture (linear NoColorSpace).
+ * Fast closure-free direct array indexing for rapid cold-boot generation on mobile.
  */
 function heightToNormalTexture(height, w, h, strength = 2.0, wrap = THREE.RepeatWrapping, repeatX = 1, repeatY = 1) {
   const canvas = makeCanvas(w, h);
@@ -132,23 +133,28 @@ function heightToNormalTexture(height, w, h, strength = 2.0, wrap = THREE.Repeat
   const img = ctx.createImageData(w, h);
   const data = img.data;
   const tile = wrap === THREE.RepeatWrapping;
-
-  const sample = (x, y) => {
-    const sx = tile ? ((x % w) + w) % w : Math.max(0, Math.min(w - 1, x));
-    const sy = tile ? ((y % h) + h) % h : Math.max(0, Math.min(h - 1, y));
-    return height[sy * w + sx];
-  };
+  const lastX = w - 1;
+  const lastY = h - 1;
 
   for (let y = 0; y < h; y++) {
+    const ym = y === 0 ? (tile ? lastY : 0) : y - 1;
+    const yp = y === lastY ? (tile ? 0 : lastY) : y + 1;
+    const ymOff = ym * w;
+    const yOff = y * w;
+    const ypOff = yp * w;
+
     for (let x = 0; x < w; x++) {
-      const tl = sample(x - 1, y - 1);
-      const tc = sample(x, y - 1);
-      const tr = sample(x + 1, y - 1);
-      const ml = sample(x - 1, y);
-      const mr = sample(x + 1, y);
-      const bl = sample(x - 1, y + 1);
-      const bc = sample(x, y + 1);
-      const br = sample(x + 1, y + 1);
+      const xm = x === 0 ? (tile ? lastX : 0) : x - 1;
+      const xp = x === lastX ? (tile ? 0 : lastX) : x + 1;
+
+      const tl = height[ymOff + xm];
+      const tc = height[ymOff + x];
+      const tr = height[ymOff + xp];
+      const ml = height[yOff + xm];
+      const mr = height[yOff + xp];
+      const bl = height[ypOff + xm];
+      const bc = height[ypOff + x];
+      const br = height[ypOff + xp];
 
       // 3x3 Sobel gradients
       const dx = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
@@ -162,17 +168,17 @@ function heightToNormalTexture(height, w, h, strength = 2.0, wrap = THREE.Repeat
       ny *= invLen;
       nz *= invLen;
 
-      const idx = (y * w + x) * 4;
-      data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
-      data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      const idx = (yOff + x) << 2;
+      data[idx] = (nx * 127.5 + 127.5 + 0.5) | 0;
+      data[idx + 1] = (ny * 127.5 + 127.5 + 0.5) | 0;
+      data[idx + 2] = (nz * 127.5 + 127.5 + 0.5) | 0;
       data[idx + 3] = 255;
     }
   }
 
   ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
-  return configureTexture(tex, { colorSpace: THREE.NoColorSpace, wrap, repeatX, repeatY });
+  return configureTexture(tex, { colorSpace: THREE.NoColorSpace, wrap, repeatX, repeatY, anisotropy: 1 });
 }
 
 /**
@@ -183,10 +189,12 @@ function scalarToGrayTexture(values, w, h, wrap = THREE.RepeatWrapping, repeatX 
   const ctx = canvas.getContext('2d');
   const img = ctx.createImageData(w, h);
   const data = img.data;
+  const total = w * h;
 
-  for (let i = 0; i < w * h; i++) {
-    const v = Math.round(clamp01(values[i]) * 255);
-    const idx = i * 4;
+  for (let i = 0; i < total; i++) {
+    const raw = values[i];
+    const v = ((raw <= 0 ? 0 : raw >= 1 ? 1 : raw) * 255 + 0.5) | 0;
+    const idx = i << 2;
     data[idx] = v;
     data[idx + 1] = v;
     data[idx + 2] = v;
@@ -195,15 +203,16 @@ function scalarToGrayTexture(values, w, h, wrap = THREE.RepeatWrapping, repeatX 
 
   ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
-  return configureTexture(tex, { colorSpace: THREE.NoColorSpace, wrap, repeatX, repeatY });
+  return configureTexture(tex, { colorSpace: THREE.NoColorSpace, wrap, repeatX, repeatY, anisotropy: 1 });
 }
 
 // ===========================================================================
 // 1. COZY DARK CHRISTMAS NIGHT ROOM ENVIRONMENT (PMREM IBL)
 // ===========================================================================
 export function createEnvironment(renderer) {
-  const W = 1024;
-  const H = 512;
+  // 512x256 equirectangular source produces identical 256px/face PMREM reflections at 4x lower CPU/upload cost
+  const W = 512;
+  const H = 256;
   const canvas = makeCanvas(W, H);
   const ctx = canvas.getContext('2d');
 
@@ -236,17 +245,17 @@ export function createEnvironment(renderer) {
   }
 
   // Soft warm table-lamp key reflection (balanced studio warmth — keeps smoked black acrylic neutral & clean)
-  addGlow(W * 0.24, H * 0.30, 6, 165, 'rgba(255, 232, 198, 0.72)', 'rgba(220, 158, 92, 0.26)', 'rgba(0,0,0,0)', 1.25, 0.95);
-  addGlow(W * 0.24, H * 0.29, 0, 52, 'rgba(255, 249, 238, 0.85)', 'rgba(255, 218, 168, 0.34)', 'rgba(0,0,0,0)');
+  addGlow(W * 0.24, H * 0.30, 3, 82.5, 'rgba(255, 232, 198, 0.72)', 'rgba(220, 158, 92, 0.26)', 'rgba(0,0,0,0)', 1.25, 0.95);
+  addGlow(W * 0.24, H * 0.29, 0, 26, 'rgba(255, 249, 238, 0.85)', 'rgba(255, 218, 168, 0.34)', 'rgba(0,0,0,0)');
 
   // Subtle warm cozy amber hearth/tree glow on opposite lower-mid side
-  addGlow(W * 0.52, H * 0.46, 10, 175, 'rgba(255, 174, 92, 0.22)', 'rgba(155, 86, 36, 0.09)', 'rgba(0,0,0,0)', 1.5, 0.85);
+  addGlow(W * 0.52, H * 0.46, 5, 87.5, 'rgba(255, 174, 92, 0.22)', 'rgba(155, 86, 36, 0.09)', 'rgba(0,0,0,0)', 1.5, 0.85);
 
   // Clean cool winter moonlight window rim reflection (upper-right / rear rim for crisp polycarbonate edges)
-  addGlow(W * 0.78, H * 0.28, 10, 165, 'rgba(172, 210, 255, 0.62)', 'rgba(84, 128, 192, 0.24)', 'rgba(0,0,0,0)', 0.9, 1.35);
+  addGlow(W * 0.78, H * 0.28, 5, 82.5, 'rgba(172, 210, 255, 0.62)', 'rgba(84, 128, 192, 0.24)', 'rgba(0,0,0,0)', 0.9, 1.35);
   // Soft cool moonlight windowpane highlight bands (universal Canvas2D gradients, zero ctx.filter dependency on iOS)
-  addGlow(W * 0.755, H * 0.25, 4, 62, 'rgba(186, 220, 255, 0.30)', 'rgba(128, 174, 232, 0.14)', 'rgba(0,0,0,0)', 0.55, 1.45);
-  addGlow(W * 0.805, H * 0.25, 4, 62, 'rgba(186, 220, 255, 0.26)', 'rgba(128, 174, 232, 0.12)', 'rgba(0,0,0,0)', 0.55, 1.45);
+  addGlow(W * 0.755, H * 0.25, 2, 31, 'rgba(186, 220, 255, 0.30)', 'rgba(128, 174, 232, 0.14)', 'rgba(0,0,0,0)', 0.55, 1.45);
+  addGlow(W * 0.805, H * 0.25, 2, 31, 'rgba(186, 220, 255, 0.26)', 'rgba(128, 174, 232, 0.12)', 'rgba(0,0,0,0)', 0.55, 1.45);
 
   // Warm golden & amber Christmas fairy-light garlands draped across the room walls
   const rng = createRng(1225);
@@ -260,24 +269,24 @@ export function createEnvironment(renderer) {
   for (let strand = 0; strand < 2; strand++) {
     const count = 26;
     const baseY = strand === 0 ? H * 0.36 : H * 0.44;
-    const sag = strand === 0 ? 44 : 30;
+    const sag = strand === 0 ? 22 : 15;
     for (let i = 0; i < count; i++) {
       const u = (i + 0.5) / count;
       const x = u * W;
       const drape = Math.sin(u * Math.PI * (strand === 0 ? 3 : 4) + strand * 1.1);
-      const y = baseY + Math.abs(drape) * sag + (rng() - 0.5) * 14;
-      const radius = 10 + rng() * 16;
+      const y = baseY + Math.abs(drape) * sag + (rng() - 0.5) * 7;
+      const radius = 5 + rng() * 8;
       const [c0, c1] = palettes[i % palettes.length];
-      addGlow(x, y, 1, radius * 2.2, c0, c1, 'rgba(0,0,0,0)');
+      addGlow(x, y, 0.5, radius * 2.2, c0, c1, 'rgba(0,0,0,0)');
       addGlow(x, y, 0, radius * 0.45, 'rgba(255, 255, 245, 0.95)', c0, 'rgba(0,0,0,0)');
     }
   }
 
   // Soft overhead warm ceiling bounce so top bevels of box/cassette catch subtle specular sheen
-  addGlow(W * 0.5, H * 0.08, 12, 220, 'rgba(255, 218, 168, 0.22)', 'rgba(130, 108, 95, 0.09)', 'rgba(0,0,0,0)', 2.4, 0.55);
+  addGlow(W * 0.5, H * 0.08, 6, 110, 'rgba(255, 218, 168, 0.22)', 'rgba(130, 108, 95, 0.09)', 'rgba(0,0,0,0)', 2.4, 0.55);
 
   // Subtle dark warm wooden table reflection bounce in lower hemisphere
-  addGlow(W * 0.32, H * 0.72, 8, 180, 'rgba(110, 68, 38, 0.24)', 'rgba(55, 32, 18, 0.08)', 'rgba(0,0,0,0)', 1.8, 0.7);
+  addGlow(W * 0.32, H * 0.72, 4, 90, 'rgba(110, 68, 38, 0.24)', 'rgba(55, 32, 18, 0.08)', 'rgba(0,0,0,0)', 1.8, 0.7);
 
   const equirectTex = new THREE.CanvasTexture(canvas);
   equirectTex.mapping = THREE.EquirectangularReflectionMapping;
@@ -317,7 +326,7 @@ export function createEnvironment(renderer) {
  * Dark Satin Walnut Wood (512x512 seamless map + subtle Sobel normalMap + satin roughnessMap)
  * Straighter, natural fine-grained walnut planks — zero liquid ripple artifacts.
  */
-function buildWoodTextures() {
+function buildWoodTextures(aniso = 4) {
   const S = 512;
   const canvas = makeCanvas(S, S);
   const ctx = canvas.getContext('2d');
@@ -384,6 +393,7 @@ function buildWoodTextures() {
     wrap: THREE.RepeatWrapping,
     repeatX: 4,
     repeatY: 3,
+    anisotropy: aniso,
   });
   const normalMap = heightToNormalTexture(height, S, S, 0.65, THREE.RepeatWrapping, 4, 3);
   const roughnessMap = scalarToGrayTexture(rough, S, S, THREE.RepeatWrapping, 4, 3);
@@ -395,7 +405,7 @@ function buildWoodTextures() {
  * Matte Fibrous Pearl-Ivory Gift Wrapping Paper (512x512 seamless)
  * Neutral high-key fiber map tinted by material.color (#EFECE4) so exact pearl-ivory is preserved.
  */
-function buildWrappingPaperTextures() {
+function buildWrappingPaperTextures(aniso = 4) {
   const S = 512;
   const canvas = makeCanvas(S, S);
   const ctx = canvas.getContext('2d');
@@ -471,6 +481,7 @@ function buildWrappingPaperTextures() {
     wrap: THREE.RepeatWrapping,
     repeatX: 2,
     repeatY: 2,
+    anisotropy: aniso,
   });
   const normalMap = heightToNormalTexture(height, S, S, 1.55, THREE.RepeatWrapping, 2, 2);
   const roughnessMap = scalarToGrayTexture(rough, S, S, THREE.RepeatWrapping, 2, 2);
@@ -483,7 +494,7 @@ function buildWrappingPaperTextures() {
  * NEVER straight lines: fractal multi-octave jagged tear contour + protruding micro-fibers
  * + darkened raw torn-pulp edge shading on matching albedo map.
  */
-function buildTornPaperVariants(paperBaseCanvas) {
+function buildTornPaperVariants(paperBaseCanvas, aniso = 4) {
   const S = 256;
   const variantCount = 6;
   const variants = [];
@@ -637,12 +648,14 @@ function buildTornPaperVariants(paperBaseCanvas) {
       wrap: THREE.ClampToEdgeWrapping,
       repeatX: 1,
       repeatY: 1,
+      anisotropy: 1,
     });
     const map = configureTexture(new THREE.CanvasTexture(colorCanvas), {
       colorSpace: THREE.SRGBColorSpace,
       wrap: THREE.ClampToEdgeWrapping,
       repeatX: 1,
       repeatY: 1,
+      anisotropy: aniso,
     });
 
     variants.push({ alphaMap, map });
@@ -654,7 +667,7 @@ function buildTornPaperVariants(paperBaseCanvas) {
 /**
  * Matte Deep Midnight-Navy Linen-Textured Rigid Gift Box (512x512 seamless)
  */
-function buildBoxCardboardTextures() {
+function buildBoxCardboardTextures(aniso = 4) {
   const S = 256;
   const canvas = makeCanvas(S, S);
   const ctx = canvas.getContext('2d');
@@ -700,6 +713,7 @@ function buildBoxCardboardTextures() {
     wrap: THREE.RepeatWrapping,
     repeatX: 3,
     repeatY: 3,
+    anisotropy: aniso,
   });
   const normalMap = heightToNormalTexture(height, S, S, 1.0, THREE.RepeatWrapping, 3, 3);
   const roughnessMap = scalarToGrayTexture(rough, S, S, THREE.RepeatWrapping, 3, 3);
@@ -734,7 +748,7 @@ function buildBoxInteriorTextures() {
 /**
  * Silver-Blue Woven Satin Ribbon (512x512 seamless twill weave + silky sheen modulation)
  */
-function buildSatinRibbonTextures() {
+function buildSatinRibbonTextures(aniso = 4) {
   const S = 256;
   const canvas = makeCanvas(S, S);
   const ctx = canvas.getContext('2d');
@@ -775,6 +789,7 @@ function buildSatinRibbonTextures() {
     wrap: THREE.RepeatWrapping,
     repeatX: 2,
     repeatY: 6,
+    anisotropy: aniso,
   });
   const normalMap = heightToNormalTexture(height, S, S, 1.35, THREE.RepeatWrapping, 2, 6);
   const roughnessMap = scalarToGrayTexture(rough, S, S, THREE.RepeatWrapping, 2, 6);
@@ -809,7 +824,7 @@ function buildPolycarbonateTextures(seed, stippleStrength = 0.4, minRough = 0.84
 /**
  * Clear Acrylic Viewing Window with Fine White/Silver Measurement Graduation Ticks (640x200, 3.2:1 exact)
  */
-function buildCassetteWindowTextures() {
+function buildCassetteWindowTextures(aniso = 4) {
   const W = 640;
   const H = 200;
   const canvas = makeCanvas(W, H);
@@ -907,12 +922,14 @@ function buildCassetteWindowTextures() {
     wrap: THREE.ClampToEdgeWrapping,
     repeatX: 1,
     repeatY: 1,
+    anisotropy: aniso,
   });
   const emissiveMap = configureTexture(new THREE.CanvasTexture(emCanvas), {
     colorSpace: THREE.SRGBColorSpace,
     wrap: THREE.ClampToEdgeWrapping,
     repeatX: 1,
     repeatY: 1,
+    anisotropy: aniso,
   });
 
   return { map, emissiveMap };
@@ -948,7 +965,7 @@ function buildBrushedSteelTextures() {
  * Magnetic Ferric Oxide Tape Pack (512x512 smooth mipmap-safe concentric wound-tape rings)
  * Tuned frequency (~30 rings) & soft Sobel gradients to eliminate specular Moiré/firefly aliasing.
  */
-function buildMagneticTapeTextures() {
+function buildMagneticTapeTextures(aniso = 4) {
   const S = 512;
   const canvas = makeCanvas(S, S);
   const ctx = canvas.getContext('2d');
@@ -1005,6 +1022,7 @@ function buildMagneticTapeTextures() {
     wrap: THREE.ClampToEdgeWrapping,
     repeatX: 1,
     repeatY: 1,
+    anisotropy: aniso,
   });
   const normalMap = heightToNormalTexture(height, S, S, 0.65, THREE.ClampToEdgeWrapping, 1, 1);
   const roughnessMap = scalarToGrayTexture(rough, S, S, THREE.ClampToEdgeWrapping, 1, 1);
@@ -1016,7 +1034,7 @@ function buildMagneticTapeTextures() {
  * Sober Dark Charcoal/Silver 1990s TDK/Maxell-Style Upper Cassette Label (1024x208, ~4.92:1 exact!)
  * Matches authentic 90s upper cassette label plaque proportions (1.92 x 0.39). ZERO spoilers!
  */
-function buildCassetteLabelTextures() {
+function buildCassetteLabelTextures(aniso = 4) {
   const W = 1024;
   const H = 208;
   const canvas = makeCanvas(W, H);
@@ -1030,8 +1048,11 @@ function buildCassetteLabelTextures() {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  const height = new Float32Array(W * H);
-  const rough = new Float32Array(W * H);
+  // Use 512x104 for normal/roughness maps (4x less VRAM & Sobel work) while keeping crisp 1024x208 typography albedo
+  const mapW = W >> 1;
+  const mapH = H >> 1;
+  const height = new Float32Array(mapW * mapH);
+  const rough = new Float32Array(mapW * mapH);
   const rng = createRng(1999);
 
   // Brushed silver metallic horizontal gradient for vintage hi-fi hairlines
@@ -1108,13 +1129,15 @@ function buildCassetteLabelTextures() {
   ctx.fillStyle = metalBand;
   ctx.fillRect(18, H - 22, W - 36, 2.5);
 
-  // Overlay subtle cardstock paper grain + build height & roughness fields
+  // Overlay subtle cardstock paper grain + build half-res height & roughness fields
   const img = ctx.getImageData(0, 0, W, H);
   const data = img.data;
   for (let y = 0; y < H; y++) {
+    const sampleY = (y & 1) === 0;
+    const hyOff = (y >> 1) * mapW;
     for (let x = 0; x < W; x++) {
       const grain = (rng() - 0.5) * 9 + (hash2D(x >> 2, y >> 2, 1995) - 0.5) * 6;
-      const idx = (y * W + x) * 4;
+      const idx = (y * W + x) << 2;
       const r = data[idx];
       const g = data[idx + 1];
       const b = data[idx + 2];
@@ -1122,9 +1145,12 @@ function buildCassetteLabelTextures() {
       data[idx + 1] = Math.round(clamp01((g + grain) / 255) * 255);
       data[idx + 2] = Math.round(clamp01((b + grain) / 255) * 255);
 
-      const luma = (r + g + b) / (3 * 255);
-      height[y * W + x] = clamp01(0.5 + grain * 0.025 + (luma > 0.45 ? 0.08 : 0.0));
-      rough[y * W + x] = luma > 0.45 ? clamp01(0.46 + (rng() - 0.5) * 0.06) : clamp01(0.86 + (rng() - 0.5) * 0.10);
+      if (sampleY && (x & 1) === 0) {
+        const hIdx = hyOff + (x >> 1);
+        const luma = (r + g + b) / (3 * 255);
+        height[hIdx] = clamp01(0.5 + grain * 0.025 + (luma > 0.45 ? 0.08 : 0.0));
+        rough[hIdx] = luma > 0.45 ? clamp01(0.46 + (rng() - 0.5) * 0.06) : clamp01(0.86 + (rng() - 0.5) * 0.10);
+      }
     }
   }
   ctx.putImageData(img, 0, 0);
@@ -1134,9 +1160,10 @@ function buildCassetteLabelTextures() {
     wrap: THREE.ClampToEdgeWrapping,
     repeatX: 1,
     repeatY: 1,
+    anisotropy: aniso,
   });
-  const normalMap = heightToNormalTexture(height, W, H, 1.1, THREE.ClampToEdgeWrapping, 1, 1);
-  const roughnessMap = scalarToGrayTexture(rough, W, H, THREE.ClampToEdgeWrapping, 1, 1);
+  const normalMap = heightToNormalTexture(height, mapW, mapH, 1.1, THREE.ClampToEdgeWrapping, 1, 1);
+  const roughnessMap = scalarToGrayTexture(rough, mapW, mapH, THREE.ClampToEdgeWrapping, 1, 1);
 
   return { map, normalMap, roughnessMap };
 }
@@ -1284,87 +1311,32 @@ function buildSoftShadowTexture() {
   });
 }
 
-// ===========================================================================
-// 2. MATERIAL LIBRARY FACTORY
-// ===========================================================================
-export function createMaterialLibrary(envMap) {
-  const texturesToDispose = new Set();
+function assembleMaterialLibrary(envMap, texSets, texturesToDispose) {
   const materialsToDispose = new Set();
-
-  const trackTex = (tex) => {
-    if (tex) texturesToDispose.add(tex);
-    return tex;
-  };
   const trackMat = (mat) => {
     if (mat) materialsToDispose.add(mat);
     return mat;
   };
 
-  // --- Generate all procedural PBR texture sets ---
-  const woodTex = buildWoodTextures();
-  trackTex(woodTex.map);
-  trackTex(woodTex.normalMap);
-  trackTex(woodTex.roughnessMap);
-
-  const paperTex = buildWrappingPaperTextures();
-  trackTex(paperTex.map);
-  trackTex(paperTex.normalMap);
-  trackTex(paperTex.roughnessMap);
-
-  const tornVariants = buildTornPaperVariants(paperTex.baseCanvas);
-  const tearAlphas = tornVariants.map((v) => {
-    trackTex(v.alphaMap);
-    trackTex(v.map);
-    return v.alphaMap;
-  });
-
-  const cardboardTex = buildBoxCardboardTextures();
-  trackTex(cardboardTex.map);
-  trackTex(cardboardTex.normalMap);
-  trackTex(cardboardTex.roughnessMap);
-
-  const interiorTex = buildBoxInteriorTextures();
-  trackTex(interiorTex.normalMap);
-  trackTex(interiorTex.roughnessMap);
-
-  const ribbonTex = buildSatinRibbonTextures();
-  trackTex(ribbonTex.map);
-  trackTex(ribbonTex.normalMap);
-  trackTex(ribbonTex.roughnessMap);
-
-  const polySmokedTex = buildPolycarbonateTextures(1301, 0.24, 0.86, 40, 2);
-  trackTex(polySmokedTex.normalMap);
-  trackTex(polySmokedTex.roughnessMap);
-
-  const polyMatteTex = buildPolycarbonateTextures(1409, 0.38, 0.86, 64, 4);
-  trackTex(polyMatteTex.normalMap);
-  trackTex(polyMatteTex.roughnessMap);
-
-  const reelAbsTex = buildPolycarbonateTextures(1511, 0.36, 0.88, 48, 2);
-  trackTex(reelAbsTex.normalMap);
-  trackTex(reelAbsTex.roughnessMap);
-
-  const windowTex = buildCassetteWindowTextures();
-  trackTex(windowTex.map);
-  trackTex(windowTex.emissiveMap);
-
-  const steelTex = buildBrushedSteelTextures();
-  trackTex(steelTex.normalMap);
-  trackTex(steelTex.roughnessMap);
-
-  const tapeTex = buildMagneticTapeTextures();
-  trackTex(tapeTex.map);
-  trackTex(tapeTex.normalMap);
-  trackTex(tapeTex.roughnessMap);
-
-  const labelTex = buildCassetteLabelTextures();
-  trackTex(labelTex.map);
-  trackTex(labelTex.normalMap);
-  trackTex(labelTex.roughnessMap);
-
-  const bokehGlow = trackTex(buildBokehGlowTexture());
-  const dustMote = trackTex(buildDustMoteTexture());
-  const softShadow = trackTex(buildSoftShadowTexture());
+  const {
+    woodTex,
+    paperTex,
+    tornVariants,
+    tearAlphas,
+    cardboardTex,
+    interiorTex,
+    ribbonTex,
+    polySmokedTex,
+    polyMatteTex,
+    reelAbsTex,
+    windowTex,
+    steelTex,
+    tapeTex,
+    labelTex,
+    bokehGlow,
+    dustMote,
+    softShadow,
+  } = texSets;
 
   // --- Construct PBR Materials ---
 
@@ -1456,13 +1428,14 @@ export function createMaterialLibrary(envMap) {
     envMapIntensity: 1.15,
   }));
 
-  // 7. Smoked translucent jet-black polycarbonate cassette shell (ZERO transmission -> locked 60fps on iPhone!)
+  // 7. Smoked translucent jet-black polycarbonate cassette shell (explicit transmission: 0 -> locked 60fps on iPhone!)
   const cassetteShell = trackMat(new THREE.MeshPhysicalMaterial({
     color: new THREE.Color('#080A10'),
     normalMap: polySmokedTex.normalMap,
     normalScale: new THREE.Vector2(0.06, 0.06),
     roughnessMap: polySmokedTex.roughnessMap,
     roughness: 0.14,
+    transmission: 0,
     clearcoat: 0.85,
     clearcoatRoughness: 0.11,
     metalness: 0.06,
@@ -1480,6 +1453,7 @@ export function createMaterialLibrary(envMap) {
     normalScale: new THREE.Vector2(0.10, 0.10),
     roughnessMap: polyMatteTex.roughnessMap,
     roughness: 0.44,
+    transmission: 0,
     clearcoat: 0.18,
     clearcoatRoughness: 0.36,
     metalness: 0.05,
@@ -1487,7 +1461,7 @@ export function createMaterialLibrary(envMap) {
     envMapIntensity: 0.72,
   }));
 
-  // 9. Clear acrylic viewing window with fine silver-white measurement graduation ticks
+  // 9. Clear acrylic viewing window with fine silver-white measurement graduation ticks (zero transmission pass)
   const cassetteWindow = trackMat(new THREE.MeshPhysicalMaterial({
     color: new THREE.Color('#E8F0FA'),
     map: windowTex.map,
@@ -1495,6 +1469,7 @@ export function createMaterialLibrary(envMap) {
     emissiveMap: windowTex.emissiveMap,
     emissiveIntensity: 0.32,
     roughness: 0.08,
+    transmission: 0,
     clearcoat: 1.0,
     clearcoatRoughness: 0.06,
     metalness: 0.05,
@@ -1563,6 +1538,7 @@ export function createMaterialLibrary(envMap) {
     woodGrain: woodTex.map,
     ribbonWeave: ribbonTex.map,
     tapeWind: tapeTex.map,
+    all: Array.from(texturesToDispose),
   };
 
   function dispose() {
@@ -1602,4 +1578,221 @@ export function createMaterialLibrary(envMap) {
     textures,
     dispose,
   };
+}
+
+function defaultYieldTick() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * Chunked async PBR material library builder: yields between heavy procedural texture
+ * batches so the preloader's CSS compositor animation never stalls on a single long tick.
+ */
+export async function createMaterialLibraryAsync(envMap, { maxAnisotropy = 4, yieldTick = defaultYieldTick } = {}) {
+  const aniso = Math.max(1, Math.min(4, Number(maxAnisotropy) || 1));
+  const texturesToDispose = new Set();
+  const trackTex = (tex) => {
+    if (tex) texturesToDispose.add(tex);
+    return tex;
+  };
+
+  // Chunk 1: Wood table + Wrapping paper
+  const woodTex = buildWoodTextures(aniso);
+  trackTex(woodTex.map);
+  trackTex(woodTex.normalMap);
+  trackTex(woodTex.roughnessMap);
+
+  const paperTex = buildWrappingPaperTextures(aniso);
+  trackTex(paperTex.map);
+  trackTex(paperTex.normalMap);
+  trackTex(paperTex.roughnessMap);
+
+  await yieldTick();
+
+  // Chunk 2: Torn paper variants + Box cardboard + Box interior + Satin ribbon
+  const tornVariants = buildTornPaperVariants(paperTex.baseCanvas, aniso);
+  const tearAlphas = tornVariants.map((v) => {
+    trackTex(v.alphaMap);
+    trackTex(v.map);
+    return v.alphaMap;
+  });
+
+  const cardboardTex = buildBoxCardboardTextures(aniso);
+  trackTex(cardboardTex.map);
+  trackTex(cardboardTex.normalMap);
+  trackTex(cardboardTex.roughnessMap);
+
+  const interiorTex = buildBoxInteriorTextures();
+  trackTex(interiorTex.normalMap);
+  trackTex(interiorTex.roughnessMap);
+
+  const ribbonTex = buildSatinRibbonTextures(aniso);
+  trackTex(ribbonTex.map);
+  trackTex(ribbonTex.normalMap);
+  trackTex(ribbonTex.roughnessMap);
+
+  await yieldTick();
+
+  // Chunk 3: Cassette polymers + Acrylic window + Brushed steel
+  const polySmokedTex = buildPolycarbonateTextures(1301, 0.24, 0.86, 40, 2);
+  trackTex(polySmokedTex.normalMap);
+  trackTex(polySmokedTex.roughnessMap);
+
+  const polyMatteTex = buildPolycarbonateTextures(1409, 0.38, 0.86, 64, 4);
+  trackTex(polyMatteTex.normalMap);
+  trackTex(polyMatteTex.roughnessMap);
+
+  const reelAbsTex = buildPolycarbonateTextures(1511, 0.36, 0.88, 48, 2);
+  trackTex(reelAbsTex.normalMap);
+  trackTex(reelAbsTex.roughnessMap);
+
+  const windowTex = buildCassetteWindowTextures(aniso);
+  trackTex(windowTex.map);
+  trackTex(windowTex.emissiveMap);
+
+  const steelTex = buildBrushedSteelTextures();
+  trackTex(steelTex.normalMap);
+  trackTex(steelTex.roughnessMap);
+
+  await yieldTick();
+
+  // Chunk 4: Magnetic ferric tape + Crisp 1024px cassette label + Bokeh/dust/shadow sprites
+  const tapeTex = buildMagneticTapeTextures(aniso);
+  trackTex(tapeTex.map);
+  trackTex(tapeTex.normalMap);
+  trackTex(tapeTex.roughnessMap);
+
+  const labelTex = buildCassetteLabelTextures(aniso);
+  trackTex(labelTex.map);
+  trackTex(labelTex.normalMap);
+  trackTex(labelTex.roughnessMap);
+
+  const bokehGlow = trackTex(buildBokehGlowTexture());
+  const dustMote = trackTex(buildDustMoteTexture());
+  const softShadow = trackTex(buildSoftShadowTexture());
+
+  return assembleMaterialLibrary(
+    envMap,
+    {
+      woodTex,
+      paperTex,
+      tornVariants,
+      tearAlphas,
+      cardboardTex,
+      interiorTex,
+      ribbonTex,
+      polySmokedTex,
+      polyMatteTex,
+      reelAbsTex,
+      windowTex,
+      steelTex,
+      tapeTex,
+      labelTex,
+      bokehGlow,
+      dustMote,
+      softShadow,
+    },
+    texturesToDispose
+  );
+}
+
+// ===========================================================================
+// 2. MATERIAL LIBRARY FACTORY (Synchronous fallback wrapper)
+// ===========================================================================
+export function createMaterialLibrary(envMap, maxAnisotropy = 4) {
+  const aniso = Math.max(1, Math.min(4, Number(maxAnisotropy) || 1));
+  const texturesToDispose = new Set();
+  const trackTex = (tex) => {
+    if (tex) texturesToDispose.add(tex);
+    return tex;
+  };
+
+  const woodTex = buildWoodTextures(aniso);
+  trackTex(woodTex.map);
+  trackTex(woodTex.normalMap);
+  trackTex(woodTex.roughnessMap);
+
+  const paperTex = buildWrappingPaperTextures(aniso);
+  trackTex(paperTex.map);
+  trackTex(paperTex.normalMap);
+  trackTex(paperTex.roughnessMap);
+
+  const tornVariants = buildTornPaperVariants(paperTex.baseCanvas, aniso);
+  const tearAlphas = tornVariants.map((v) => {
+    trackTex(v.alphaMap);
+    trackTex(v.map);
+    return v.alphaMap;
+  });
+
+  const cardboardTex = buildBoxCardboardTextures(aniso);
+  trackTex(cardboardTex.map);
+  trackTex(cardboardTex.normalMap);
+  trackTex(cardboardTex.roughnessMap);
+
+  const interiorTex = buildBoxInteriorTextures();
+  trackTex(interiorTex.normalMap);
+  trackTex(interiorTex.roughnessMap);
+
+  const ribbonTex = buildSatinRibbonTextures(aniso);
+  trackTex(ribbonTex.map);
+  trackTex(ribbonTex.normalMap);
+  trackTex(ribbonTex.roughnessMap);
+
+  const polySmokedTex = buildPolycarbonateTextures(1301, 0.24, 0.86, 40, 2);
+  trackTex(polySmokedTex.normalMap);
+  trackTex(polySmokedTex.roughnessMap);
+
+  const polyMatteTex = buildPolycarbonateTextures(1409, 0.38, 0.86, 64, 4);
+  trackTex(polyMatteTex.normalMap);
+  trackTex(polyMatteTex.roughnessMap);
+
+  const reelAbsTex = buildPolycarbonateTextures(1511, 0.36, 0.88, 48, 2);
+  trackTex(reelAbsTex.normalMap);
+  trackTex(reelAbsTex.roughnessMap);
+
+  const windowTex = buildCassetteWindowTextures(aniso);
+  trackTex(windowTex.map);
+  trackTex(windowTex.emissiveMap);
+
+  const steelTex = buildBrushedSteelTextures();
+  trackTex(steelTex.normalMap);
+  trackTex(steelTex.roughnessMap);
+
+  const tapeTex = buildMagneticTapeTextures(aniso);
+  trackTex(tapeTex.map);
+  trackTex(tapeTex.normalMap);
+  trackTex(tapeTex.roughnessMap);
+
+  const labelTex = buildCassetteLabelTextures(aniso);
+  trackTex(labelTex.map);
+  trackTex(labelTex.normalMap);
+  trackTex(labelTex.roughnessMap);
+
+  const bokehGlow = trackTex(buildBokehGlowTexture());
+  const dustMote = trackTex(buildDustMoteTexture());
+  const softShadow = trackTex(buildSoftShadowTexture());
+
+  return assembleMaterialLibrary(
+    envMap,
+    {
+      woodTex,
+      paperTex,
+      tornVariants,
+      tearAlphas,
+      cardboardTex,
+      interiorTex,
+      ribbonTex,
+      polySmokedTex,
+      polyMatteTex,
+      reelAbsTex,
+      windowTex,
+      steelTex,
+      tapeTex,
+      labelTex,
+      bokehGlow,
+      dustMote,
+      softShadow,
+    },
+    texturesToDispose
+  );
 }

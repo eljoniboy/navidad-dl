@@ -58,7 +58,7 @@ const KNOB_BOT_Y = -0.28;
 
 // Particles & Act 4 Choreography Timings
 const AMBIENT_MOTE_COUNT = 38;
-const VIDEO_SAMPLE_INTERVAL_MS = 100;
+const VIDEO_SAMPLE_INTERVAL_MS = 140;
 const ENVELOPE_EMERGE_MS = 350;
 const ENVELOPE_HOVER_MS = 900;
 const ENVELOPE_DROP_MS = 580;
@@ -139,7 +139,7 @@ function createHeightNormalTexture(heightData, w, h, strength = 1.4, wrapRepeat 
 /**
  * Generates horizontal micro-brushed black/graphite anodized aluminum PBR maps.
  */
-function buildBrushedAluminumTextures() {
+function buildBrushedAluminumTextures(aniso = 1) {
   const w = 512;
   const h = 256;
   const albedoC = document.createElement('canvas');
@@ -204,6 +204,7 @@ function buildBrushedAluminumTextures() {
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = aniso;
 
   const roughnessMap = new THREE.CanvasTexture(roughC);
   roughnessMap.colorSpace = THREE.NoColorSpace;
@@ -340,7 +341,7 @@ function buildKnurlTextures() {
 /**
  * Generates luxury Nakamichi / Technics minimalist faceplate header silkscreen.
  */
-function buildFaceplateSilkscreenTexture() {
+function buildFaceplateSilkscreenTexture(aniso = 4) {
   const w = 1024;
   const h = 512;
   const c = document.createElement('canvas');
@@ -410,14 +411,14 @@ function buildFaceplateSilkscreenTexture() {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = aniso;
   return tex;
 }
 
 /**
  * Generates rich warm backlit vintage analog VU meter scale texture (L or R).
  */
-function buildAnalogVuScaleTexture(channelLabel) {
+function buildAnalogVuScaleTexture(channelLabel, aniso = 4) {
   const w = 384;
   const h = 320;
   const c = document.createElement('canvas');
@@ -534,14 +535,14 @@ function buildAnalogVuScaleTexture(channelLabel) {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = aniso;
   return tex;
 }
 
 /**
  * Generates crisp etched dark-aluminum keycap texture for each transport button.
  */
-function buildTransportKeyTexture(type, label) {
+function buildTransportKeyTexture(type, label, aniso = 4) {
   const w = 128;
   const h = 192;
   const c = document.createElement('canvas');
@@ -610,7 +611,7 @@ function buildTransportKeyTexture(type, label) {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = aniso;
   return tex;
 }
 
@@ -619,7 +620,7 @@ function buildTransportKeyTexture(type, label) {
  * on the physical PLAY transport key so a rear LED lights up the symbol cleanly
  * with subtle frosted-acrylic edge diffusion.
  */
-function buildPlayKeyEmissiveMask() {
+function buildPlayKeyEmissiveMask(aniso = 4) {
   const w = 128;
   const h = 192;
   const c = document.createElement('canvas');
@@ -664,7 +665,7 @@ function buildPlayKeyEmissiveMask() {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = aniso;
   return tex;
 }
 
@@ -883,8 +884,13 @@ export function createProjectionStage({
   const deckBody = new THREE.Group();
   deckRoot.add(deckBody);
 
+  const maxAniso =
+    renderer && renderer.capabilities && typeof renderer.capabilities.getMaxAnisotropy === 'function'
+      ? Math.min(4, renderer.capabilities.getMaxAnisotropy())
+      : 1;
+
   // PBR Materials
-  const brushedTex = buildBrushedAluminumTextures();
+  const brushedTex = buildBrushedAluminumTextures(maxAniso);
   trackTex(brushedTex.map);
   trackTex(brushedTex.roughnessMap);
   trackTex(brushedTex.normalMap);
@@ -977,6 +983,7 @@ export function createProjectionStage({
   const matDoorGlass = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: new THREE.Color('#0A0E17'),
+      transmission: 0,
       clearcoat: 1.0,
       clearcoatRoughness: 0.06,
       roughness: 0.08,
@@ -984,7 +991,7 @@ export function createProjectionStage({
       transparent: true,
       opacity: 0.3,
       depthWrite: false,
-      envMapIntensity: 1.35,
+      envMapIntensity: 1.45,
       fog: false,
     })
   );
@@ -992,6 +999,7 @@ export function createProjectionStage({
   const matVuGlass = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: new THREE.Color('#101622'),
+      transmission: 0,
       clearcoat: 1.0,
       clearcoatRoughness: 0.05,
       roughness: 0.06,
@@ -1152,7 +1160,7 @@ export function createProjectionStage({
   deckBody.add(leftWing, rightWing);
 
   // Faceplate Silkscreen Decal Overlay (header branding, VU title, knob calibration)
-  const silkTex = trackTex(buildFaceplateSilkscreenTexture());
+  const silkTex = trackTex(buildFaceplateSilkscreenTexture(maxAniso));
   const silkMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: silkTex,
@@ -1314,7 +1322,7 @@ export function createProjectionStage({
     vuGroup.position.set(cx, VU_CY, 0);
     deckBody.add(vuGroup);
 
-    const scaleTex = trackTex(buildAnalogVuScaleTexture(label));
+    const scaleTex = trackTex(buildAnalogVuScaleTexture(label, maxAniso));
     const scaleMat = trackMat(
       new THREE.MeshStandardMaterial({
         map: scaleTex,
@@ -1406,9 +1414,9 @@ export function createProjectionStage({
     const x = -KEY_BANK_W * 0.5 + keyW * 0.5 + idx * (keyW + keyGap);
     kg.position.set(x, 0, KEY_REST_Z);
 
-    const keyTex = trackTex(buildTransportKeyTexture(spec.type, spec.label));
+    const keyTex = trackTex(buildTransportKeyTexture(spec.type, spec.label, maxAniso));
     const isPlay = spec.type === 'play';
-    const playEmissiveTex = isPlay ? trackTex(buildPlayKeyEmissiveMask()) : null;
+    const playEmissiveTex = isPlay ? trackTex(buildPlayKeyEmissiveMask(maxAniso)) : null;
 
     const keyFaceMat = trackMat(
       new THREE.MeshStandardMaterial({
@@ -1784,16 +1792,22 @@ export function createProjectionStage({
     viewportW = Math.max(1, width || window.innerWidth || 390);
     viewportH = Math.max(1, height || window.innerHeight || 844);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.max(1, Math.round(viewportW * dpr));
+    const targetH = Math.max(1, Math.round(viewportH * dpr));
 
     if (moteCanvas && moteCtx) {
-      moteCanvas.width = Math.max(1, Math.round(viewportW * dpr));
-      moteCanvas.height = Math.max(1, Math.round(viewportH * dpr));
+      if (moteCanvas.width !== targetW || moteCanvas.height !== targetH) {
+        moteCanvas.width = targetW;
+        moteCanvas.height = targetH;
+      }
       moteCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
     if (sparkleCanvas && sparkleCtx) {
-      sparkleCanvas.width = Math.max(1, Math.round(viewportW * dpr));
-      sparkleCanvas.height = Math.max(1, Math.round(viewportH * dpr));
+      if (sparkleCanvas.width !== targetW || sparkleCanvas.height !== targetH) {
+        sparkleCanvas.width = targetW;
+        sparkleCanvas.height = targetH;
+      }
       sparkleCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
   }
@@ -1909,27 +1923,21 @@ export function createProjectionStage({
   }
 
   function readEnvelopeScreenCenter(now) {
-    if (envelopeEl) {
-      const rect = envelopeEl.getBoundingClientRect();
-      if (rect.width > 10 && rect.height > 10) {
-        return {
-          x: rect.left + rect.width * 0.5,
-          y: rect.top + rect.height * 0.5,
-          w: rect.width,
-          h: rect.height,
-        };
-      }
-    }
+    // Compute exact screen-space center analytically from cached origin + plunge bezier
+    // to avoid per-frame forced layout (`getBoundingClientRect`) during Act 4 animations.
     let y = envelopeOriginCenter.y || viewportH * 0.56;
-    if (envelopePhase === 'drop') {
+    if (envelopePhase === 'hover') {
+      const u = clamp((now - envelopePhaseStartedAt) / ENVELOPE_HOVER_MS, 0, 1);
+      y -= Math.sin(u * Math.PI) * 8;
+    } else if (envelopePhase === 'drop') {
       const u = clamp((now - envelopePhaseStartedAt) / ENVELOPE_DROP_MS, 0, 1);
-      y += easePlungeBezier(u) * viewportH * 0.64;
+      y += -8 + easePlungeBezier(u) * viewportH * 0.64;
     }
     return {
       x: envelopeOriginCenter.x || viewportW * 0.5,
       y,
-      w: 206,
-      h: 132,
+      w: envelopeOriginCenter.w || 206,
+      h: envelopeOriginCenter.h || 132,
     };
   }
 
@@ -2152,6 +2160,10 @@ export function createProjectionStage({
     replayLocked = false;
     deckRiseProgress = 1;
     deckDescentProgress = wasReady ? 0 : 1;
+    // Defer the first Ambilight GPU-to-CPU getImageData readback by 140ms so the
+    // very first video decode & 0.85s deck descent frame stays completely unobstructed!
+    lastVideoSampleAt = performance.now();
+    lastGlowCssAt = performance.now();
 
     document.documentElement.classList.add('is-projection');
     setThemeColor(THEME_PROJECTION);
@@ -2261,13 +2273,18 @@ export function createProjectionStage({
     envelopeTriggered = true;
     clearEnvelopeTimers();
 
-    envelopeAnchorEl.classList.remove('phase-emerge', 'phase-hover', 'phase-drop', 'phase-gone');
-    void envelopeAnchorEl.offsetWidth;
+    // Compute origin analytically before mutating classes (zero synchronous reflow / offsetWidth stall!)
+    const envW = clamp(viewportW * 0.54, 194, 228);
+    const envH = envW / 1.56;
+    const cx = viewportW * 0.5;
+    const cy = Math.max(envH * 0.6, deckHorizonY - clamp(viewportH * 0.054, 26, 52) - envH * 0.5);
+    envelopeOriginCenter = { x: cx, y: cy, w: envW, h: envH };
 
-    const anchorRect = envelopeAnchorEl.getBoundingClientRect();
-    const cx = anchorRect.width > 0 ? anchorRect.left + anchorRect.width * 0.5 : viewportW * 0.5;
-    const cy = anchorRect.height > 0 ? anchorRect.top + anchorRect.height * 0.5 : deckHorizonY - 96;
-    envelopeOriginCenter = { x: cx, y: cy };
+    envelopeAnchorEl.classList.remove('phase-emerge', 'phase-hover', 'phase-drop', 'phase-gone');
+
+    // Defer Ambilight drawImage(video) readback past the brief 0.35s envelope layer-promotion
+    // window so GPU command-buffer flush never collides with Act 4 materialization!
+    lastVideoSampleAt = performance.now() + ENVELOPE_EMERGE_MS;
 
     // Phase 1: Luminous Materialization + Golden/Ice Sparkle Burst (~0.35s)
     envelopePhase = 'emerge';
@@ -2388,7 +2405,7 @@ export function createProjectionStage({
     // 3. Reactive Video Ambient Light (warm poised studio sheen in READY_TO_PLAY -> live video in PLAYING)
     if (isReadyState) {
       targetVideoColor.set('#FFE0B8');
-      targetVideoIntensity = 1.05;
+      targetVideoIntensity = 1.48;
     } else if (playing) {
       sampleReactiveVideoLight(now);
     } else {
@@ -2400,8 +2417,8 @@ export function createProjectionStage({
     videoAmbientLight.color.copy(currentVideoColor);
     videoAmbientLight.intensity = currentVideoIntensity;
 
-    // Sync wide atmospheric CSS glow tint smoothly (~120ms throttle) only when projection is active
-    if (isPlayingState && stageEl && now - lastGlowCssAt > 120) {
+    // Sync wide atmospheric CSS glow tint smoothly (>=140ms throttle) only when projection is active
+    if (isPlayingState && stageEl && now - lastGlowCssAt >= VIDEO_SAMPLE_INTERVAL_MS) {
       lastGlowCssAt = now;
       const r = Math.round(clamp(currentVideoColor.r * 255, 90, 255));
       const g = Math.round(clamp(currentVideoColor.g * 255, 100, 255));
@@ -2417,15 +2434,16 @@ export function createProjectionStage({
     const transientL = 0.5 + 0.5 * Math.sin(t * 16.4 + 0.3);
     const transientR = 0.5 + 0.5 * Math.sin(t * 15.6 + 2.0);
 
-    const vuTargets = playing
-      ? [
-          clamp(0.28 + beatPulse * 0.34 + vocalL * 0.25 + halfBeat * 0.08 + transientL * 0.08, 0.14, 0.98),
-          clamp(0.26 + beatPulse * 0.32 + vocalR * 0.27 + halfBeat * 0.09 + transientR * 0.09, 0.14, 0.98),
-        ]
-      : [0, 0];
+    const vuTarget0 = playing
+      ? clamp(0.28 + beatPulse * 0.34 + vocalL * 0.25 + halfBeat * 0.08 + transientL * 0.08, 0.14, 0.98)
+      : 0;
+    const vuTarget1 = playing
+      ? clamp(0.26 + beatPulse * 0.32 + vocalR * 0.27 + halfBeat * 0.09 + transientR * 0.09, 0.14, 0.98)
+      : 0;
 
     for (let ch = 0; ch < 2; ch += 1) {
-      const targetAngle = VU_REST_ANGLE + vuTargets[ch] * (VU_MAX_ANGLE - VU_REST_ANGLE);
+      const targetVal = ch === 0 ? vuTarget0 : vuTarget1;
+      const targetAngle = VU_REST_ANGLE + targetVal * (VU_MAX_ANGLE - VU_REST_ANGLE);
       const st = vuState[ch];
       const stiffness = playing ? 165 : 58;
       const damping = playing ? 17.5 : 13.5;
@@ -2606,8 +2624,49 @@ export function createProjectionStage({
     isMounted = false;
   }
 
+  /**
+   * Positions the full 3D cassette deck, glass door, VU meters, and rear-LED PLAY button
+   * squarely inside the camera frustum so GPU pre-warm compiles 100% of Act 3 shaders and
+   * uploads 100% of textures behind the preloader curtain.
+   */
+  function prepareForWarmup() {
+    if (isDisposed) return;
+    deckMode = 'ready';
+    deckRiseProgress = 1;
+    deckDescentProgress = 0;
+    doorPivot.rotation.x = DOOR_OPEN_ANGLE;
+    if (playKeyFaceMat) {
+      playKeyFaceMat.emissiveIntensity = 1.6;
+    }
+    matPlayLed.emissiveIntensity = 1.6;
+    matPlaySlitGlow.opacity = 0.65;
+    matPlaySeamEdge.opacity = 0.65;
+    if (playBacklight) {
+      playBacklight.intensity = 1.0;
+    }
+    videoAmbientLight.intensity = 1.0;
+    deckRoot.visible = true;
+    syncDeckToCamera();
+    deckRoot.updateMatrixWorld(true);
+  }
+
+  function restoreAfterWarmup() {
+    reset();
+    if (ambientMotes.length === 0) {
+      seedAmbientMotes();
+    }
+  }
+
+  // Pre-mount backdrop/overlay DOM, pre-size 2D canvases, and pre-seed motes behind the curtain
+  // so transitioning from Act 2 -> READY_TO_PLAY -> Act 3 creates ZERO DOM or canvas allocations!
+  mountDom();
+  sizeCanvases(window.innerWidth, window.innerHeight);
+  seedAmbientMotes();
+
   return {
     group: deckRoot,
+    prepareForWarmup,
+    restoreAfterWarmup,
     presentReady,
     startPlayback,
     activate,

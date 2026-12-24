@@ -130,6 +130,7 @@ button,
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  will-change: opacity;
   transition:
     opacity 0.68s var(--ease-organic),
     visibility 0s linear 0.68s;
@@ -139,6 +140,7 @@ body.is-ready .preloader-curtain {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
+  will-change: auto;
 }
 
 .preloader-pulse {
@@ -150,6 +152,7 @@ body.is-ready .preloader-curtain {
   box-shadow:
     0 0 14px rgba(255, 222, 162, 0.55),
     0 0 34px rgba(255, 198, 114, 0.22);
+  will-change: transform, opacity;
   animation: preloader-breathe 1.9s ease-in-out infinite;
 }
 
@@ -159,12 +162,14 @@ body.is-ready .preloader-curtain {
   inset: -12px;
   border-radius: 50%;
   border: 1px solid rgba(255, 226, 174, 0.24);
+  will-change: transform, opacity;
   animation: preloader-ring 1.9s ease-out infinite;
 }
 
 body.is-ready .preloader-pulse,
 body.is-ready .preloader-pulse::after {
   animation: none;
+  will-change: auto;
 }
 
 @keyframes preloader-breathe {
@@ -662,16 +667,18 @@ body[data-ended="true"] .projection-glow {
   }
 }
 
-/* Subtle ~2.5% Organic OLED Film Grain */
+/* Subtle ~2.5% Organic OLED Film Grain (pre-rasterized micro-dot pattern, zero runtime SVG feTurbulence stall) */
 .projection-grain {
   position: absolute;
   inset: 0;
   z-index: 5;
   pointer-events: none;
-  opacity: 0.025;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23g)'/%3E%3C/svg%3E");
-  background-repeat: repeat;
-  background-size: 200px 200px;
+  opacity: 0.032;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.55) 0.55px, transparent 0.55px),
+    radial-gradient(rgba(210, 228, 255, 0.45) 0.55px, transparent 0.55px);
+  background-position: 0 0, 1.5px 1.5px;
+  background-size: 3px 3px;
 }
 
 /* Slow, Crisp Luminous Projector Dust Motes Canvas (Behind 3D Deck) */
@@ -747,18 +754,18 @@ body.is-ready[data-act="3"] .projection-overlay {
   pointer-events: none;
 }
 
-/* Warm Golden + Ice-White Luminous Aura Behind Pearl Envelope */
+/* Warm Golden + Ice-White Luminous Aura Behind Pearl Envelope (soft radial gradient, zero GPU blur stall) */
 .magic-envelope-aura {
   position: absolute;
-  inset: -52px -64px;
+  inset: -68px -82px;
   border-radius: 50%;
   background: radial-gradient(
     ellipse at 50% 50%,
-    rgba(255, 232, 174, 0.58) 0%,
-    rgba(196, 232, 255, 0.36) 42%,
-    rgba(148, 214, 255, 0) 76%
+    rgba(255, 232, 174, 0.52) 0%,
+    rgba(196, 232, 255, 0.30) 34%,
+    rgba(148, 214, 255, 0.10) 62%,
+    rgba(148, 214, 255, 0) 88%
   );
-  filter: blur(22px);
   opacity: 0;
   transform: scale(0.66);
   will-change: transform, opacity;
@@ -884,7 +891,7 @@ body.is-ready[data-act="3"] .projection-overlay {
     0 0 0 0.75px rgba(255, 253, 248, 0.76);
 }
 
-/* Fine Cotton Paper Fiber Grain + Subtle Warm Pearlescent Shimmer */
+/* Fine Cotton Paper Fiber Grain + Subtle Warm Pearlescent Shimmer (pure GPU gradient, zero SVG filter raster stall) */
 .env-texture {
   position: absolute;
   inset: 0;
@@ -894,12 +901,25 @@ body.is-ready[data-act="3"] .projection-overlay {
   background-image:
     linear-gradient(
       130deg,
-      rgba(255, 249, 236, 0.35) 0%,
+      rgba(255, 249, 236, 0.36) 0%,
       rgba(222, 232, 246, 0.24) 48%,
       rgba(255, 246, 228, 0.32) 100%
     ),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128' viewBox='0 0 128 128'%3E%3Cfilter id='cf'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.35' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23cf)' opacity='0.34'/%3E%3C/svg%3E");
-  background-size: 100% 100%, 116px 116px;
+    repeating-linear-gradient(
+      0deg,
+      rgba(168, 156, 140, 0.055) 0px,
+      rgba(168, 156, 140, 0.055) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.09) 0px,
+      rgba(255, 255, 255, 0.09) 1px,
+      transparent 1px,
+      transparent 4px
+    );
+  background-size: 100% 100%, 100% 3px, 4px 100%;
 }
 
 /* Mitered Side & Bottom Cotton Paper Folds with Soft Bevel Relief */
@@ -941,8 +961,7 @@ body.is-ready[data-act="3"] .projection-overlay {
   height: 64%;
   z-index: 1;
   clip-path: polygon(0 100%, 50% 15%, 100% 100%);
-  background: rgba(66, 58, 48, 0.14);
-  filter: blur(2.5px);
+  background: linear-gradient(180deg, rgba(66, 58, 48, 0.18) 0%, rgba(66, 58, 48, 0.04) 24%, transparent 60%);
 }
 
 .env-fold-bottom {
@@ -960,14 +979,13 @@ body.is-ready[data-act="3"] .projection-overlay {
 /* Genuine Diffused Contact Shadow Cast Underneath Upper Triangular V-Flap */
 .env-flap-shadow {
   position: absolute;
-  top: 5px;
+  top: 4px;
   left: 0;
   right: 0;
-  height: 66%;
+  height: 66.5%;
   z-index: 2;
   clip-path: polygon(0 0, 100% 0, 50% 96%);
-  background: linear-gradient(180deg, rgba(48, 42, 34, 0.08) 0%, rgba(36, 32, 28, 0.26) 85%, rgba(28, 24, 20, 0.32) 100%);
-  filter: blur(5px);
+  background: linear-gradient(180deg, rgba(48, 42, 34, 0.06) 0%, rgba(36, 32, 28, 0.20) 82%, rgba(28, 24, 20, 0.28) 100%);
 }
 
 .env-flap-crease {
@@ -978,8 +996,7 @@ body.is-ready[data-act="3"] .projection-overlay {
   height: 64.5%;
   z-index: 2;
   clip-path: polygon(0 0, 100% 0, 50% 94%);
-  background: rgba(68, 60, 50, 0.16);
-  filter: blur(1.4px);
+  background: linear-gradient(180deg, rgba(68, 60, 50, 0.06) 0%, rgba(68, 60, 50, 0.16) 90%, rgba(68, 60, 50, 0.22) 100%);
 }
 
 /* Crisp Upper Triangular V-Flap with Cotton-Paper Lighting */
@@ -1069,7 +1086,7 @@ body.is-ready[data-act="3"] .projection-overlay {
     0 -1.5px 4px rgba(20, 30, 48, 0.12);
 }
 
-/* Dimensional Sculpted Silver-Blue Satin Bow */
+/* Dimensional Sculpted Silver-Blue Satin Bow (pure layered box-shadows, zero GPU filter raster stall) */
 .env-bow {
   position: absolute;
   left: 50%;
@@ -1078,7 +1095,6 @@ body.is-ready[data-act="3"] .projection-overlay {
   transform: translate(-50%, -50%);
   width: 72px;
   height: 44px;
-  filter: drop-shadow(0 4px 7px rgba(18, 28, 46, 0.34));
 }
 
 /* Subtle Back Loop Depth Layer */
@@ -1120,7 +1136,7 @@ body.is-ready[data-act="3"] .projection-overlay {
   border: 0.65px solid rgba(232, 245, 255, 0.8);
   box-shadow:
     inset 0 -3px 5px rgba(46, 68, 98, 0.42),
-    0 2px 4px rgba(18, 30, 50, 0.24);
+    0 4px 7px rgba(18, 30, 50, 0.32);
 }
 
 .env-bow-loop-l {

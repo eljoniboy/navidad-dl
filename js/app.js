@@ -17,7 +17,7 @@
  */
 
 import * as THREE from '../vendor/three.module.js';
-import { createEnvironment, createMaterialLibrary } from './materials.js';
+import { createEnvironment, createMaterialLibraryAsync } from './materials.js';
 import { createSfxManager } from './sfx.js';
 import { createGiftStage } from './giftScene.js';
 import { createCassetteStage } from './cassetteScene.js';
@@ -336,7 +336,12 @@ function enterAct2() {
   hudAct2?.setAttribute('aria-hidden', 'false');
   setAct2ProgressUi(0);
 
-  // Smoothly dim foreground gift & raise the smoked-black cassette out of the open box
+  // Disable real-time shadow pass upon entering Act 2 (box + table dim away, matches pre-warmed Act 2 shaders)
+  if (renderer) {
+    renderer.shadowMap.enabled = false;
+  }
+
+  // Smoothly dim foreground gift & raise the smoked-black cassette out of the open box (zero .dispose() GC spike!)
   if (giftStage) {
     giftStage.getBoxInteriorWorldPosition(boxInteriorOrigin);
     giftStage.setDimmedForAct2(1);
@@ -403,8 +408,10 @@ function enterReadyToPlay() {
   sfx.stopRewind();
   sfx.playDeckInsert();
 
-  // Keep cozy dark room bokeh alive behind the centered hero deck; turn off heavy shadows
+  // Keep cozy warm room bokeh & dust motes alive behind the centered hero deck while turning off
+  // gift foreground + room lights so READY_TO_PLAY shares the EXACT Act 3 shader permutation (0 recompiles!)
   renderer.shadowMap.enabled = false;
+  giftStage?.setBackdropOnlyMode?.(true);
 
   // Present centered hero 3D deck (smoked glass door OPEN, video stays hidden)
   projectionStage?.presentReady();
@@ -749,7 +756,11 @@ function bindInteractionListeners() {
 // Three.js Initialization & Synchronized Boot Sequence
 // ============================================================================
 
-function initSceneAndAssets() {
+function yieldMacrotask() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function initSceneAndAssets() {
   const { width, height } = getViewportSize();
 
   renderer = new THREE.WebGLRenderer({
@@ -772,12 +783,20 @@ function initSceneAndAssets() {
 
   camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 45);
 
-  // Procedural Christmas Night Room PMREM reflections & high-craft PBR material library
+  const maxAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+
+  // Chunked procedural Christmas Night Room PMREM reflections & PBR material library
+  // (yields between heavy batches so the pure-CSS preloader pulse stays 60fps on iPhone)
   envHandle = createEnvironment(renderer);
   if (envHandle && envHandle.envMap) {
     scene.environment = envHandle.envMap;
   }
-  materials = createMaterialLibrary(envHandle ? envHandle.envMap : null);
+  await yieldMacrotask();
+
+  materials = await createMaterialLibraryAsync(envHandle ? envHandle.envMap : null, {
+    maxAnisotropy,
+    yieldTick: yieldMacrotask,
+  });
 
   // Act 1 Stage: Cozy dark Christmas room + hopping beveled gift box + 4-stage swipe tearing
   giftStage = createGiftStage({
@@ -788,6 +807,7 @@ function initSceneAndAssets() {
     onProgress: handleGiftProgress,
     onOpened: enterAct2,
   });
+  await yieldMacrotask();
 
   // Act 2 Stage: Smoked translucent black vintage cassette + direct 3D touch raycast
   cassetteStage = createCassetteStage({
@@ -798,6 +818,7 @@ function initSceneAndAssets() {
     onHoldStart: handleCassetteHoldStart,
     onHoldEnd: handleCassetteHoldEnd,
   });
+  await yieldMacrotask();
 
   // Act 3 & 4 Stage: 3D PBR Vintage Cassette Deck + organic full-screen projection + cotton pearl envelope
   projectionStage = createProjectionStage({
@@ -822,43 +843,63 @@ async function boot() {
     sfx,
     videoEl,
     curtainEl,
-    videoTimeoutMs: 2500,
+    warmupPassCount: 3,
     getRenderContext: () => ({ renderer, scene, camera }),
-    onBeforeCompile: () => {
-      // Pre-compile exact GPU shader permutations for Act 3 and Act 2 behind the preloader
-      // curtain so transitioning at DROP_TIME = 3.8s hits 100% cached shaders with 0ms stutter.
-      const prevGiftVis = giftStage && giftStage.group ? giftStage.group.visible : true;
-      const prevCassetteVis = cassetteStage && cassetteStage.group ? cassetteStage.group.visible : false;
-      const prevDeckVis = projectionStage && projectionStage.group ? projectionStage.group.visible : false;
-      const prevShadows = renderer.shadowMap.enabled;
-      const prevBg = scene.background;
-
-      try {
-        // 1) Exact Act 3 permutation: gift hidden, cassette + 3D deck visible, shadow maps OFF, transparent bg
-        if (giftStage && giftStage.group) giftStage.group.visible = false;
-        if (cassetteStage && cassetteStage.group) cassetteStage.group.visible = true;
-        if (projectionStage && projectionStage.group) projectionStage.group.visible = true;
+    getExtraTextures: () => (materials && materials.textures && materials.textures.all ? materials.textures.all : []),
+    shouldStartBackgroundVideo: () => !videoPreParked && currentAct === 1,
+    onPrepareWarmup: () => {
+      // Position and reveal 100% of Acts 1, 2, and 3 (gift + torn strips + cassette + sparks + 3D deck + PLAY LED)
+      // squarely inside the camera frustum while the #06070C curtain covers 100% of the viewport.
+      giftStage?.prepareForWarmup?.();
+      cassetteStage?.prepareForWarmup?.();
+      projectionStage?.prepareForWarmup?.();
+    },
+    onWarmupPass: (passIdx) => {
+      if (passIdx === 0) {
+        // Pass 1 (Shared READY_TO_PLAY & Act 3 permutation): Unlit bokeh/dust + Act 2 cassette + Act 3 3D deck,
+        // giftLights OFF (exact 0 Hemi / 0 Dir / 8 Point / shadow OFF!), transparent canvas!
+        if (giftStage?.group) giftStage.group.visible = true;
+        giftStage?.setBackdropOnlyMode?.(true);
+        if (cassetteStage?.group) cassetteStage.group.visible = true;
+        if (projectionStage?.group) projectionStage.group.visible = true;
         renderer.shadowMap.enabled = false;
         scene.background = null;
-        renderer.compile(scene, camera);
-
-        // 2) Exact Act 2 permutation: gift + cassette visible, deck hidden, shadow maps ON
-        if (giftStage && giftStage.group) giftStage.group.visible = true;
-        if (cassetteStage && cassetteStage.group) cassetteStage.group.visible = true;
-        if (projectionStage && projectionStage.group) projectionStage.group.visible = false;
+        renderer.setClearColor(0x000000, 0);
+      } else if (passIdx === 1) {
+        // Pass 2 (Act 2 exact permutation): Act 1 gift + lights + Act 2 cassette, Act 3 deck hidden, shadow OFF
+        if (giftStage?.group) giftStage.group.visible = true;
+        giftStage?.setBackdropOnlyMode?.(false);
+        giftStage?.prepareForWarmup?.();
+        if (cassetteStage?.group) cassetteStage.group.visible = true;
+        if (projectionStage?.group) projectionStage.group.visible = false;
+        renderer.shadowMap.enabled = false;
+        scene.background = ROOM_BG_COLOR;
+        renderer.setClearColor(0x06070c, 1);
+      } else {
+        // Pass 3 (Act 1 + torn flaps/strips exact permutation): Act 1 visible with shadows ON
+        if (giftStage?.group) giftStage.group.visible = true;
+        giftStage?.setBackdropOnlyMode?.(false);
+        giftStage?.prepareForWarmup?.();
+        if (cassetteStage?.group) cassetteStage.group.visible = false;
+        if (projectionStage?.group) projectionStage.group.visible = false;
         renderer.shadowMap.enabled = true;
         scene.background = ROOM_BG_COLOR;
-        renderer.compile(scene, camera);
-      } finally {
-        // 3) Restore exact Act 1 state so preloader's subsequent compile() + 2 silent frames warm Act 1
-        if (giftStage && giftStage.group) giftStage.group.visible = prevGiftVis;
-        if (cassetteStage && cassetteStage.group) cassetteStage.group.visible = prevCassetteVis;
-        if (projectionStage && projectionStage.group) projectionStage.group.visible = prevDeckVis;
-        renderer.shadowMap.enabled = prevShadows;
-        scene.background = prevBg;
+        renderer.setClearColor(0x06070c, 1);
       }
     },
-    onAfterCompile: () => {},
+    onRestoreWarmup: () => {
+      // Restore clean initial Act 1 state (Act 2 & Act 3 hidden, torn flaps/strips hidden, shadows ON)
+      cassetteStage?.restoreAfterWarmup?.();
+      projectionStage?.restoreAfterWarmup?.();
+      giftStage?.setBackdropOnlyMode?.(false);
+      giftStage?.restoreAfterWarmup?.();
+      if (giftStage?.group) giftStage.group.visible = true;
+      if (cassetteStage?.group) cassetteStage.group.visible = false;
+      if (projectionStage?.group) projectionStage.group.visible = false;
+      renderer.shadowMap.enabled = true;
+      scene.background = ROOM_BG_COLOR;
+      renderer.setClearColor(0x06070c, 1);
+    },
     renderSilentFrame: () => {
       renderWebGLFrame(1 / 60);
     },
@@ -874,6 +915,11 @@ async function boot() {
     envelopeTriggerOffset: ENVELOPE_TRIGGER_OFFSET,
     loadDurationMs: preloadResult.loadDurationMs,
     videoStatus: preloadResult.videoStatus,
+    warmedTextureCount: preloadResult.warmedTextureCount,
+    warmupFramesRendered: preloadResult.warmupFramesRendered,
+    programsAfterWarmup: preloadResult.programsAfterWarmup,
+    getSfxStats: () => (typeof sfx.getPreloadStats === 'function' ? sfx.getPreloadStats() : null),
+    getProgramCount: () => (renderer && renderer.info && renderer.info.programs ? renderer.info.programs.length : 0),
     getState: () => ({
       currentAct,
       isReady,
@@ -884,11 +930,15 @@ async function boot() {
       envelopeTriggered,
       webglPaused,
       giftVisible: giftStage ? giftStage.group.visible : false,
+      cassetteVisible: cassetteStage ? cassetteStage.group.visible : false,
       deckVisible: projectionStage && projectionStage.group ? projectionStage.group.visible : false,
       shadowMapEnabled: renderer ? renderer.shadowMap.enabled : false,
       canvasTransparent: scene ? scene.background === null : false,
+      videoPreload: videoEl ? videoEl.preload : null,
+      videoReadyState: videoEl ? videoEl.readyState : 0,
       videoTime: videoEl ? videoEl.currentTime : 0,
       videoPaused: videoEl ? videoEl.paused : true,
+      programCount: renderer && renderer.info && renderer.info.programs ? renderer.info.programs.length : 0,
     }),
   };
 }

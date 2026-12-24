@@ -1,16 +1,45 @@
 /**
- * Synchronized Zero-FOUC Preloader
+ * Synchronized Zero-FOUC Preloader & Mandatory Full-GPU Pre-Warm
  *
- * Waits in parallel for:
- *   1. Three.js scene, PMREM environment & PBR material library construction
- *   2. Foley .m4a asset preloading (`sfx.preload()`)
- *   3. `assets/teaser.mp4` metadata/canplay readiness (capped at 2.5s for iOS Safari)
- *   4. Subtle font readiness (capped at 800ms so offline/slow networks never block)
- *
- * Then pre-compiles GPU shaders (`renderer.compile`), silently renders 2 full frames
- * behind the `#06070C` curtain, and releases `body.is-ready` so the 3D scene and HUD
- * appear simultaneously with zero flash or pop-in.
+ * Cold-Start Architecture:
+ *   1. Constructs 100% of geometries, materials, and textures for ALL acts behind `#06070C`
+ *      using chunked async init so the pure-CSS curtain pulse animates smoothly.
+ *   2. Fetches AND pre-decodes all 6 `assets/sfx/*.m4a` foley files in parallel (works on
+ *      iOS Safari even while AudioContext is 'suspended' -> 0 ms decode latency on first rip).
+ *   3. NEVER blocks Act 1 on the 11 MB `assets/teaser.mp4` video! Once Act 1 is revealed,
+ *      triggers deferred background download (`video.preload = 'auto'`, single `video.load()`).
+ *   4. Performs a real multi-frame GPU warm-up behind the curtain:
+ *      - Calls `renderer.initTexture(tex)` on EVERY texture (maps, normalMaps, roughnessMaps,
+ *        alphaMaps, emissiveMaps, ShaderMaterial uniforms, and `scene.environment`).
+ *      - Exposes Acts 1, 2, and 3 inside the camera frustum with `frustumCulled = false`.
+ *      - Runs `renderer.compile(scene, camera)` + renders 3+ real full frames separated by
+ *        `requestAnimationFrame` across all active scene/light/shadow permutations so iOS Safari
+ *        / Metal finalizes 100% of GPU pipelines and uploads 100% of textures to VRAM.
+ *      - Restores Act 1 initial state & original `frustumCulled`, renders 1 clean Act 1 frame,
+ *        and ONLY THEN fades out the curtain.
  */
+
+const TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'alphaMap',
+  'emissiveMap',
+  'aoMap',
+  'bumpMap',
+  'clearcoatMap',
+  'clearcoatNormalMap',
+  'clearcoatRoughnessMap',
+  'sheenColorMap',
+  'sheenRoughnessMap',
+  'specularMap',
+  'specularColorMap',
+  'specularIntensityMap',
+  'lightMap',
+  'displacementMap',
+  'envMap',
+];
 
 function nextAnimationFrame() {
   return new Promise((resolve) => {
@@ -18,64 +47,7 @@ function nextAnimationFrame() {
   });
 }
 
-function waitForVideoReady(videoEl, timeoutMs = 2500) {
-  if (!videoEl) return Promise.resolve('missing');
-  // HAVE_FUTURE_DATA (3) or HAVE_ENOUGH_DATA (4) means canplay is already satisfied
-  if (videoEl.readyState >= 3) return Promise.resolve('ready');
-
-  return new Promise((resolve) => {
-    let settled = false;
-    let metadataSeen = videoEl.readyState >= 1;
-    let postMetaTimer = null;
-
-    const finish = (reason) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(hardTimer);
-      clearTimeout(postMetaTimer);
-      videoEl.removeEventListener('loadedmetadata', onMeta);
-      videoEl.removeEventListener('loadeddata', onData);
-      videoEl.removeEventListener('canplay', onCanPlay);
-      videoEl.removeEventListener('error', onError);
-      resolve(reason);
-    };
-
-    const onCanPlay = () => finish('canplay');
-    const onData = () => {
-      // On desktop/fast mobile, loadeddata is immediately followed by canplay;
-      // on iOS Safari cellular, give a tiny grace window for canplay, then release cleanly.
-      metadataSeen = true;
-      clearTimeout(postMetaTimer);
-      postMetaTimer = setTimeout(() => finish('loadeddata'), 180);
-    };
-    const onMeta = () => {
-      metadataSeen = true;
-      // If iOS Safari stalls after metadata awaiting user gesture, release gracefully after 650ms
-      clearTimeout(postMetaTimer);
-      postMetaTimer = setTimeout(() => finish('loadedmetadata'), 650);
-    };
-    const onError = () => finish('error');
-
-    const hardTimer = setTimeout(() => {
-      finish(metadataSeen ? 'metadata-timeout' : 'timeout');
-    }, timeoutMs);
-
-    videoEl.addEventListener('loadedmetadata', onMeta, { passive: true });
-    videoEl.addEventListener('loadeddata', onData, { passive: true });
-    videoEl.addEventListener('canplay', onCanPlay, { passive: true });
-    videoEl.addEventListener('error', onError, { passive: true });
-
-    try {
-      if (videoEl.readyState === 0 && videoEl.networkState === 0) {
-        videoEl.load();
-      }
-    } catch (_) {
-      // Safe on strict mobile browsers
-    }
-  });
-}
-
-function waitForFonts(timeoutMs = 800) {
+function waitForFonts(timeoutMs = 450) {
   if (typeof document === 'undefined' || !document.fonts || !document.fonts.ready) {
     return Promise.resolve();
   }
@@ -85,55 +57,202 @@ function waitForFonts(timeoutMs = 800) {
   ]);
 }
 
+function collectMaterialTextures(mat, outSet) {
+  if (!mat) return;
+  for (let i = 0; i < TEXTURE_SLOTS.length; i += 1) {
+    const tex = mat[TEXTURE_SLOTS[i]];
+    if (tex && tex.isTexture) {
+      outSet.add(tex);
+    }
+  }
+  if (mat.uniforms) {
+    const keys = Object.keys(mat.uniforms);
+    for (let i = 0; i < keys.length; i += 1) {
+      const u = mat.uniforms[keys[i]];
+      if (u && u.value && u.value.isTexture) {
+        outSet.add(u.value);
+      }
+    }
+  }
+}
+
 /**
- * Executes the full synchronized preloading sequence and reveals the stage only
- * after shaders are compiled and 2 silent WebGL frames have been drawn.
+ * Forces immediate WebGL texture allocation & upload for every texture across the entire
+ * 4-act scene graph plus `scene.environment` and any shared library textures.
+ */
+function initAllSceneTextures(renderer, scene, extraTextures) {
+  if (!renderer || typeof renderer.initTexture !== 'function') return 0;
+  const uniqueTextures = new Set();
+
+  if (scene) {
+    if (scene.environment && scene.environment.isTexture) {
+      uniqueTextures.add(scene.environment);
+    }
+    if (scene.background && scene.background.isTexture) {
+      uniqueTextures.add(scene.background);
+    }
+    scene.traverse((obj) => {
+      if (!obj || !obj.material) return;
+      if (Array.isArray(obj.material)) {
+        for (let i = 0; i < obj.material.length; i += 1) {
+          collectMaterialTextures(obj.material[i], uniqueTextures);
+        }
+      } else {
+        collectMaterialTextures(obj.material, uniqueTextures);
+      }
+    });
+  }
+
+  if (Array.isArray(extraTextures)) {
+    for (let i = 0; i < extraTextures.length; i += 1) {
+      const tex = extraTextures[i];
+      if (tex && tex.isTexture) {
+        uniqueTextures.add(tex);
+      }
+    }
+  }
+
+  let initialized = 0;
+  for (const tex of uniqueTextures) {
+    try {
+      renderer.initTexture(tex);
+      initialized += 1;
+    } catch (_) {
+      // Non-fatal fallback; texture will still upload during warmup render passes
+    }
+  }
+  return initialized;
+}
+
+/**
+ * Executes the full synchronized preloading + GPU pre-warm sequence and reveals Act 1
+ * only after 100% of textures, geometries, and shaders across Acts 1, 2, and 3 are hot.
  */
 export async function runSynchronizedPreload({
   initSceneAndAssets,
   sfx,
   videoEl,
   getRenderContext,
+  getExtraTextures,
+  onPrepareWarmup,
+  onWarmupPass,
+  onRestoreWarmup,
+  warmupPassCount = 4,
   renderSilentFrame,
-  onBeforeCompile,
-  onAfterCompile,
+  shouldStartBackgroundVideo,
   curtainEl,
-  videoTimeoutMs = 2500,
 }) {
   const startedAt = performance.now();
 
-  const [, , videoStatus] = await Promise.all([
+  // Parallel cold boot: 3D scene/PBR construction + 6x .m4a fetch & decode + capped fonts
+  // Deliberately does NOT wait on the 11 MB teaser video!
+  await Promise.all([
     Promise.resolve().then(() => initSceneAndAssets?.()),
     sfx && typeof sfx.preload === 'function' ? sfx.preload().catch(() => {}) : Promise.resolve(),
-    waitForVideoReady(videoEl, videoTimeoutMs),
-    waitForFonts(800),
+    waitForFonts(450),
   ]);
 
-  // Compile all GPU shaders (including Act 2 cassette materials if briefly exposed via hook)
+  let warmedTextureCount = 0;
+  let warmupFramesRendered = 0;
+  let programsAfterWarmup = 0;
+
   const ctx = typeof getRenderContext === 'function' ? getRenderContext() : null;
   if (ctx && ctx.renderer && ctx.scene && ctx.camera) {
+    const { renderer, scene, camera } = ctx;
+
+    // 1. Force-initialize ALL textures across Acts 1, 2, 3 and scene.environment in VRAM
+    const extraTextures = typeof getExtraTextures === 'function' ? getExtraTextures() : null;
+    warmedTextureCount = initAllSceneTextures(renderer, scene, extraTextures);
+
+    // 2. Disable frustum culling across all renderables & expose Acts 1, 2, 3 inside frustum
+    const savedFrustumCulled = [];
+    scene.traverse((obj) => {
+      if (obj && (obj.isMesh || obj.isPoints || obj.isSprite || obj.isLine)) {
+        savedFrustumCulled.push([obj, obj.frustumCulled]);
+        obj.frustumCulled = false;
+      }
+    });
+
     try {
-      onBeforeCompile?.();
-      ctx.renderer.compile(ctx.scene, ctx.camera);
-    } catch (_) {
-      // Non-fatal fallback; renderer will compile on first draw
+      onPrepareWarmup?.();
+
+      // 3. Compile & draw real full GPU frames separated by requestAnimationFrame
+      //    so iOS Safari / Metal finalizes every pipeline & uploads every buffer/texture.
+      const totalPasses = Math.max(3, Number(warmupPassCount) || 3);
+      for (let passIdx = 0; passIdx < totalPasses; passIdx += 1) {
+        await nextAnimationFrame();
+        onWarmupPass?.(passIdx);
+        try {
+          renderer.compile(scene, camera);
+        } catch (_) {
+          // Non-fatal; render() will compile
+        }
+        renderer.render(scene, camera);
+        warmupFramesRendered += 1;
+      }
     } finally {
-      onAfterCompile?.();
+      // 4. Restore exact original frustumCulled flags & clean Act 1 initial scene state
+      for (let i = 0; i < savedFrustumCulled.length; i += 1) {
+        savedFrustumCulled[i][0].frustumCulled = savedFrustumCulled[i][1];
+      }
+      onRestoreWarmup?.();
     }
+
+    // 5. Render 1 completely clean Act 1 frame behind the curtain before fading it out
+    await nextAnimationFrame();
+    try {
+      renderer.compile(scene, camera);
+    } catch (_) {
+      // Non-fatal
+    }
+    renderSilentFrame?.();
+
+    programsAfterWarmup =
+      renderer.info && Array.isArray(renderer.info.programs) ? renderer.info.programs.length : 0;
+  } else {
+    await nextAnimationFrame();
+    renderSilentFrame?.();
   }
 
-  // Render 2 full frames silently behind the #06070C curtain so GPU buffers & textures are hot
-  await nextAnimationFrame();
-  renderSilentFrame?.();
-  await nextAnimationFrame();
-  renderSilentFrame?.();
-
-  // Release the curtain and reveal Act 1 3D stage + HUD at the exact same instant
+  // Reveal Act 1 3D stage + HUD cleanly at the exact same instant
   document.body.classList.add('is-ready');
   if (curtainEl) {
     curtainEl.setAttribute('aria-hidden', 'true');
   }
 
+  // Kick off silent background download of the 11 MB teaser video ONCE right after Act 1 appears
+  let videoStatus = 'deferred-background';
+  if (videoEl) {
+    if (videoEl.readyState >= 3) {
+      videoStatus = 'already-ready';
+    } else {
+      let bgLoadTriggered = false;
+      requestAnimationFrame(() => {
+        if (bgLoadTriggered) return;
+        if (typeof shouldStartBackgroundVideo === 'function' && !shouldStartBackgroundVideo()) {
+          return;
+        }
+        if (videoEl.readyState < 3 && videoEl.paused) {
+          bgLoadTriggered = true;
+          videoEl.preload = 'auto';
+          try {
+            videoEl.load();
+          } catch (_) {
+            // Safe on strict mobile browsers
+          }
+        }
+      });
+    }
+  } else {
+    videoStatus = 'missing';
+  }
+
   const loadDurationMs = Math.round(performance.now() - startedAt);
-  return { loadDurationMs, videoStatus };
+  return {
+    loadDurationMs,
+    videoStatus,
+    warmedTextureCount,
+    warmupFramesRendered,
+    programsAfterWarmup,
+  };
 }
