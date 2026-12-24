@@ -34,7 +34,7 @@ const TAPE_DURATION_SEC = 213; // 03:33 -> 00:00 retro tape counter
 const DOUBLE_TAP_WINDOW_MS = 350;
 
 const ACT1_PROMPTS = [
-  'Desliza para rasgar',
+  'Toca para rasgar',
   'Sigue rasgando...',
   'Un poco más...',
   'Un último toque...',

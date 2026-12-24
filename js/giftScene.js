@@ -2239,7 +2239,7 @@ export function createGiftStage({ scene, camera, materials = {}, sfx, onOpened, 
       if (totalDist >= swipeThreshold && heldMs <= 700) {
         // Fast flick that reached pointerup without triggering pointermove threshold
         triggerTearStage(dx / totalDist, -dy / totalDist, clamp(totalDist / 52, 0.95, 1.85));
-      } else if (pointerState.startedOnGift && totalDist < swipeThreshold && heldMs <= 620) {
+      } else if (pointerState.startedOnGift && totalDist < swipeThreshold && heldMs <= 750) {
         // Direct tap on the gift with natural alternating rip angles
         const tapDirs = [
           [0.86, 0.36],
