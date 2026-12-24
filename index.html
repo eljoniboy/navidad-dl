@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#06070C" id="theme-color-meta">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="format-detection" content="telephone=no">
+  <title>Un regalo especial</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2306070C'/%3E%3Ccircle cx='16' cy='16' r='8' fill='none' stroke='%2394DFFF' stroke-width='1.8'/%3E%3Ccircle cx='16' cy='16' r='2.5' fill='%23F8CE7E'/%3E%3C/svg%3E">
+  <style>
+    html, body {
+      margin: 0;
+      background: #06070C;
+      overflow: hidden;
+      touch-action: none;
+    }
+  </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body data-act="1" data-ended="false" data-holding="false">
+  <!-- Synchronized Preloader Curtain — blocks all FOUC until 3D scene & assets are ready -->
+  <div class="preloader-curtain" id="preloader-curtain" role="status" aria-label="Cargando experiencia">
+    <div class="preloader-pulse" aria-hidden="true"></div>
+  </div>
+
+  <main class="stage-root" id="stage-root">
+    <!-- ACT 3 BACKGROUND: Full-Screen Video & Organic Projector Atmosphere (z-index: 10, behind transparent 3D canvas) -->
+    <section class="projection-stage" id="projection-stage" aria-hidden="true">
+      <div class="projection-video-wrap">
+        <video
+          id="teaser-video"
+          src="./assets/teaser.mp4"
+          playsinline
+          webkit-playsinline
+          preload="auto"
+          disablepictureinpicture
+          controlslist="nodownload noplaybackrate noremoteplayback"
+        ></video>
+      </div>
+    </section>
+
+    <!-- LAYER 2: Three.js 3D Stage (Act 1 Room/Gift, Act 2 Cassette, Act 3 Transparent 3D PBR Deck + Docked Cassette) -->
+    <canvas
+      class="webgl-canvas"
+      id="webgl-canvas"
+      tabindex="0"
+      aria-label="Escena interactiva 3D del regalo, casete y deck"
+    ></canvas>
+
+    <!-- ACT 1 HUD — Subtle Audio Reminder & Swipe-to-Tear Guide -->
+    <section class="hud hud-act1" id="hud-act1" aria-label="Regalo interactivo">
+      <header class="volume-badge" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5.5 6.5 9.2 3.5 9.2 3.5 14.8 6.5 14.8 11 18.5 11 5.5"></polygon>
+          <path d="M15.1 9.1a4.2 4.2 0 0 1 0 5.8"></path>
+          <path d="M17.8 6.7a7.6 7.6 0 0 1 0 10.6"></path>
+        </svg>
+        <span>Sube el volumen</span>
+      </header>
+
+      <footer class="act1-footer">
+        <p class="tear-prompt" id="act1-guide">Desliza para rasgar</p>
+        <div class="tear-pips" id="tear-pips" aria-hidden="true">
+          <span class="tear-pip" data-step="1"></span>
+          <span class="tear-pip" data-step="2"></span>
+          <span class="tear-pip" data-step="3"></span>
+          <span class="tear-pip" data-step="4"></span>
+        </div>
+      </footer>
+    </section>
+
+    <!-- ACT 2 HUD — Direct Touch Prompt Over 3D Cassette (No Separate Button) -->
+    <section class="hud hud-act2" id="hud-act2" aria-hidden="true">
+      <footer class="act2-footer">
+        <p class="act2-prompt" id="act2-prompt">Mantén presionado el casete</p>
+        <span class="act2-counter" id="act2-counter" aria-hidden="true">03:33</span>
+        <div class="act2-progress-track" aria-hidden="true">
+          <div class="act2-progress-fill" id="act2-progress-fill"></div>
+        </div>
+      </footer>
+    </section>
+
+    <!-- ACT 4 OVERLAY & REPLAY: Pearl-White Envelope, Plunge Sparkles & "Ver de nuevo" (z-index: 35, above 3D Deck) -->
+    <div class="projection-overlay" id="projection-overlay" aria-hidden="true"></div>
+  </main>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
