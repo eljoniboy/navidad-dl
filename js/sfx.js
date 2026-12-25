@@ -10,6 +10,7 @@ const SFX_FILES = {
   boxOpen: './assets/sfx/box-open.m4a',
   tapeRewind: './assets/sfx/tape-rewind.m4a',
   deckInsert: './assets/sfx/deck-insert-play.m4a',
+  playPress: './assets/sfx/play-button-press.m4a',
 };
 
 const RIP_KEYS = ['rip1', 'rip2', 'rip3'];
@@ -294,10 +295,10 @@ export function createSfxManager() {
   }
 
   /**
-   * Async preload & parallel pre-decode of all 6 foley .m4a files.
+   * Async preload & parallel pre-decode of all 7 foley .m4a files.
    * On iOS Safari, AudioContext.decodeAudioData() succeeds even while AudioContext
    * is still in 'suspended' state before the first user gesture, guaranteeing 0 ms
-   * decode latency on the very first swipe rip and cassette rewind.
+   * decode latency on the first rip, cassette rewind, and PLAY button press.
    */
   async function preload() {
     if (disposed) return;
@@ -595,78 +596,13 @@ export function createSfxManager() {
   }
 
   /**
-   * Short, dry, tactile mechanical hardware PLAY switch click (Web Audio synthesis, <45ms).
-   * Designed to feel like pressing a heavy anodized 1990s aluminum transport key without
-   * ever coloring or competing with the musical drop starting simultaneously.
+   * Plays play-button-press.m4a (tactile vintage aluminum/dense-polymer deck PLAY key clack
+   * & dual latch engagement, pre-decoded during preload for 0 ms latency).
    */
   function playPlayClick() {
     if (disposed) return;
     unlock();
-    if (!ctx || !masterGain) return;
-
-    try {
-      const now = ctx.currentTime;
-
-      // 1. Crisp 16ms bandpass-filtered micro-switch contact snap
-      const snapLen = Math.max(64, Math.floor(ctx.sampleRate * 0.018));
-      const noiseBuf = ctx.createBuffer(1, snapLen, ctx.sampleRate);
-      const data = noiseBuf.getChannelData(0);
-      for (let i = 0; i < snapLen; i += 1) {
-        const env = Math.exp(-i / (snapLen * 0.25));
-        data[i] = (Math.random() * 2 - 1) * env;
-      }
-
-      const snapSrc = ctx.createBufferSource();
-      snapSrc.buffer = noiseBuf;
-
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(2650, now);
-      bp.Q.setValueAtTime(2.1, now);
-
-      const snapGain = ctx.createGain();
-      snapGain.gain.setValueAtTime(0.44, now);
-      snapGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.017);
-
-      snapSrc.connect(bp);
-      bp.connect(snapGain);
-      snapGain.connect(masterGain);
-      snapSrc.start(now);
-      snapSrc.onended = () => {
-        try {
-          snapSrc.disconnect();
-          bp.disconnect();
-          snapGain.disconnect();
-        } catch {
-          // ignore
-        }
-      };
-
-      // 2. Dry 34ms damped metallic switch housing thud
-      const bodyOsc = ctx.createOscillator();
-      bodyOsc.type = 'triangle';
-      bodyOsc.frequency.setValueAtTime(235, now);
-      bodyOsc.frequency.exponentialRampToValueAtTime(86, now + 0.032);
-
-      const bodyGain = ctx.createGain();
-      bodyGain.gain.setValueAtTime(0.28, now);
-      bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
-
-      bodyOsc.connect(bodyGain);
-      bodyGain.connect(masterGain);
-      bodyOsc.start(now);
-      bodyOsc.stop(now + 0.04);
-      bodyOsc.onended = () => {
-        try {
-          bodyOsc.disconnect();
-          bodyGain.disconnect();
-        } catch {
-          // ignore
-        }
-      };
-    } catch {
-      // Ignore synthesis error
-    }
+    playOneShotKey('playPress', { gain: 0.98, playbackRate: 1.0 });
   }
 
   /**

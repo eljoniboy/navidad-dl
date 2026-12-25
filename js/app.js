@@ -28,6 +28,8 @@ import { runSynchronizedPreload } from './preloader.js';
 // INVIOLABLE TIMING CONSTANTS
 // ============================================================================
 const DROP_TIME = 3.8;
+const PLAY_LEAD_IN_SEC = 0.18; // Clean ~180 ms acoustic window for physical PLAY button clack before drop
+const VIDEO_START_TIME = Math.max(0, DROP_TIME - PLAY_LEAD_IN_SEC);
 const REWIND_DURATION = 2.4;
 const ENVELOPE_TRIGGER_OFFSET = 1.0;
 const TAPE_DURATION_SEC = 213; // 03:33 -> 00:00 retro tape counter
@@ -102,7 +104,7 @@ function safeResetVideo() {
   try {
     videoEl.pause();
     if (videoEl.readyState >= 1) {
-      videoEl.currentTime = 0;
+      videoEl.currentTime = VIDEO_START_TIME;
     }
   } catch (_) {
     // Safe prior to metadata load on iOS Safari
@@ -139,7 +141,8 @@ function checkEnvelopeTrigger() {
 
 /**
  * Silent iPhone video pre-parking on first cassette touch:
- * Unlocks & pre-decodes <video> muted, immediately pauses, parks at exact DROP_TIME,
+ * Unlocks & pre-decodes <video> muted, immediately pauses, parks at VIDEO_START_TIME
+ * (DROP_TIME - 0.18s) for a clean acoustic window before the musical drop,
  * and restores muted = false so tapping PLAY in READY_TO_PLAY hits with zero latency.
  */
 function preParkVideoSilently() {
@@ -151,7 +154,7 @@ function preParkVideoSilently() {
     try {
       videoEl.pause();
       if (videoEl.readyState >= 1) {
-        videoEl.currentTime = DROP_TIME;
+        videoEl.currentTime = VIDEO_START_TIME;
       } else {
         videoEl.addEventListener(
           'loadedmetadata',
@@ -159,7 +162,7 @@ function preParkVideoSilently() {
             if (currentAct !== 3) {
               try {
                 videoEl.pause();
-                videoEl.currentTime = DROP_TIME;
+                videoEl.currentTime = VIDEO_START_TIME;
               } catch (_) {
                 // Safe fallback
               }
@@ -184,7 +187,7 @@ function preParkVideoSilently() {
         videoEl.volume = 1;
         try {
           if (videoEl.readyState >= 1 && currentAct !== 3) {
-            videoEl.currentTime = DROP_TIME;
+            videoEl.currentTime = VIDEO_START_TIME;
           }
         } catch (_) {
           // Safe fallback
@@ -261,7 +264,7 @@ function renderWebGLFrame(dt) {
           ? videoEl.duration
           : 49.5;
         const playProgress = clamp(
-          (videoEl.currentTime - DROP_TIME) / Math.max(1, duration - DROP_TIME),
+          (videoEl.currentTime - VIDEO_START_TIME) / Math.max(1, duration - VIDEO_START_TIME),
           0,
           1
         );
@@ -451,17 +454,17 @@ function handleDeckPlayPress() {
   body.dataset.holding = 'false';
   body.dataset.act = '3';
 
-  // 1. Synchronous Web Audio unlock + dry mechanical PLAY switch click
+  // 1. Synchronous Web Audio unlock + real mechanical PLAY switch foley clack
   sfx.unlock();
   sfx.playPlayClick();
 
-  // 2. Synchronous HTML5 video play right at DROP_TIME inside the direct user gesture!
+  // 2. Synchronous HTML5 video play right at VIDEO_START_TIME (DROP_TIME - 0.18s) inside direct user gesture!
   if (videoEl) {
     videoEl.muted = false;
     videoEl.volume = 1;
     try {
-      if (videoEl.readyState >= 1 && Math.abs(videoEl.currentTime - DROP_TIME) > 0.15) {
-        videoEl.currentTime = DROP_TIME;
+      if (videoEl.readyState >= 1 && Math.abs(videoEl.currentTime - VIDEO_START_TIME) > 0.12) {
+        videoEl.currentTime = VIDEO_START_TIME;
       }
     } catch (_) {
       // Safe if not yet seekable
@@ -911,6 +914,7 @@ async function boot() {
   // Lightweight diagnostic handle for verification & profiling
   window.__REGALO_DEBUG__ = {
     dropTime: DROP_TIME,
+    videoStartTime: VIDEO_START_TIME,
     rewindDuration: REWIND_DURATION,
     envelopeTriggerOffset: ENVELOPE_TRIGGER_OFFSET,
     loadDurationMs: preloadResult.loadDurationMs,
