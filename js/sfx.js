@@ -99,6 +99,7 @@ function computeSeamlessLoopBounds(audioBuffer) {
 export function createSfxManager() {
   let ctx = null;
   let masterGain = null;
+  let playBusCompressor = null;
   let unlocked = false;
   let disposed = false;
   let globalListenersBound = false;
@@ -166,6 +167,21 @@ export function createSfxManager() {
       masterGain = ctx.createGain();
       masterGain.gain.setValueAtTime(0.95, ctx.currentTime);
       masterGain.connect(ctx.destination);
+
+      // Dedicated soft-knee limiter bus for the PLAY mechanical CLANK so 1.45x gain
+      // matches HTML5 <video> loudness on iPhone speakers with zero harsh clipping.
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        playBusCompressor = ctx.createDynamicsCompressor();
+        playBusCompressor.threshold.setValueAtTime(-4, ctx.currentTime);
+        playBusCompressor.knee.setValueAtTime(8, ctx.currentTime);
+        playBusCompressor.ratio.setValueAtTime(6, ctx.currentTime);
+        playBusCompressor.attack.setValueAtTime(0.001, ctx.currentTime);
+        playBusCompressor.release.setValueAtTime(0.045, ctx.currentTime);
+        playBusCompressor.connect(ctx.destination);
+      } else {
+        playBusCompressor = null;
+      }
+
       ctx.onstatechange = () => {
         if (disposed || !ctx) return;
         if (ctx.state === 'running') {
@@ -378,7 +394,7 @@ export function createSfxManager() {
     }
   }
 
-  function playDecodedOneShot(audioBuffer, { gain = 1.0, playbackRate = 1.0 } = {}) {
+  function playDecodedOneShot(audioBuffer, { gain = 1.0, playbackRate = 1.0, destination = null } = {}) {
     if (disposed || !ctx || !masterGain || !audioBuffer) return;
     resumeIfNeeded();
 
@@ -390,7 +406,7 @@ export function createSfxManager() {
       voiceGain.gain.setValueAtTime(gain, ctx.currentTime);
 
       source.connect(voiceGain);
-      voiceGain.connect(masterGain);
+      voiceGain.connect(destination || masterGain);
 
       activeVoices.add(source);
       source.onended = () => {
@@ -596,13 +612,18 @@ export function createSfxManager() {
   }
 
   /**
-   * Plays play-button-press.m4a (tactile vintage aluminum/dense-polymer deck PLAY key clack
-   * & dual latch engagement, pre-decoded during preload for 0 ms latency).
+   * Plays play-button-press.m4a (bright dry metallic vintage deck PLAY key CLANK,
+   * pre-decoded during preload for 0 ms latency, driven firmly at 1.45x through a soft limiter
+   * so it cuts through at full HTML5 <video> loudness on iPhone speakers).
    */
   function playPlayClick() {
     if (disposed) return;
     unlock();
-    playOneShotKey('playPress', { gain: 0.98, playbackRate: 1.0 });
+    playOneShotKey('playPress', {
+      gain: 1.45,
+      playbackRate: 1.0,
+      destination: playBusCompressor || masterGain,
+    });
   }
 
   /**
@@ -644,6 +665,15 @@ export function createSfxManager() {
       }
     }
     activeVoices.clear();
+
+    if (playBusCompressor) {
+      try {
+        playBusCompressor.disconnect();
+      } catch {
+        // ignore
+      }
+      playBusCompressor = null;
+    }
 
     if (masterGain) {
       try {
