@@ -168,13 +168,13 @@ export function createSfxManager() {
       masterGain.gain.setValueAtTime(0.95, ctx.currentTime);
       masterGain.connect(ctx.destination);
 
-      // Dedicated soft-knee limiter bus for the PLAY mechanical CLANK so 1.45x gain
-      // matches HTML5 <video> loudness on iPhone speakers with zero harsh clipping.
+      // Transparent safety limiter bus for the real PLAY button sample so 1.10x gain
+      // plays cleanly at full volume with zero clipping or coloration on iPhone speakers.
       if (typeof ctx.createDynamicsCompressor === 'function') {
         playBusCompressor = ctx.createDynamicsCompressor();
-        playBusCompressor.threshold.setValueAtTime(-4, ctx.currentTime);
-        playBusCompressor.knee.setValueAtTime(8, ctx.currentTime);
-        playBusCompressor.ratio.setValueAtTime(6, ctx.currentTime);
+        playBusCompressor.threshold.setValueAtTime(-2, ctx.currentTime);
+        playBusCompressor.knee.setValueAtTime(6, ctx.currentTime);
+        playBusCompressor.ratio.setValueAtTime(4, ctx.currentTime);
         playBusCompressor.attack.setValueAtTime(0.001, ctx.currentTime);
         playBusCompressor.release.setValueAtTime(0.045, ctx.currentTime);
         playBusCompressor.connect(ctx.destination);
@@ -612,15 +612,14 @@ export function createSfxManager() {
   }
 
   /**
-   * Plays play-button-press.m4a (bright dry metallic vintage deck PLAY key CLANK,
-   * pre-decoded during preload for 0 ms latency, driven firmly at 1.45x through a soft limiter
-   * so it cuts through at full HTML5 <video> loudness on iPhone speakers).
+   * Plays play-button-press.m4a (authentic real CC0 Casio AS-51R cassette player PLAY
+   * button click, pre-decoded during preload for 0 ms latency, clean 1.10x gain).
    */
   function playPlayClick() {
     if (disposed) return;
     unlock();
     playOneShotKey('playPress', {
-      gain: 1.45,
+      gain: 1.10,
       playbackRate: 1.0,
       destination: playBusCompressor || masterGain,
     });

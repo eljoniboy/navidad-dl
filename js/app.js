@@ -28,7 +28,7 @@ import { runSynchronizedPreload } from './preloader.js';
 // INVIOLABLE TIMING CONSTANTS
 // ============================================================================
 const DROP_TIME = 3.8;
-const PLAY_LEAD_IN_SEC = 0.24; // Clean ~240 ms acoustic window for bright metallic PLAY CLANK before drop
+const PLAY_LEAD_IN_SEC = 0.18; // Clean 180 ms window matched to real 165 ms PLAY button sample before drop
 const VIDEO_START_TIME = Math.max(0, DROP_TIME - PLAY_LEAD_IN_SEC);
 const REWIND_DURATION = 2.4;
 const ENVELOPE_TRIGGER_OFFSET = 1.0;
@@ -142,7 +142,7 @@ function checkEnvelopeTrigger() {
 /**
  * Silent iPhone video pre-parking on first cassette touch:
  * Unlocks & pre-decodes <video> muted, immediately pauses, parks at VIDEO_START_TIME
- * (DROP_TIME - 0.24s) for a clean acoustic window before the musical drop,
+ * (DROP_TIME - 0.18s) for a clean acoustic window matched to the real PLAY click,
  * and restores muted = false so tapping PLAY in READY_TO_PLAY hits with zero latency.
  */
 function preParkVideoSilently() {
@@ -458,7 +458,7 @@ function handleDeckPlayPress() {
   sfx.unlock();
   sfx.playPlayClick();
 
-  // 2. Synchronous HTML5 video play right at VIDEO_START_TIME (DROP_TIME - 0.24s) inside direct user gesture!
+  // 2. Synchronous HTML5 video play right at VIDEO_START_TIME (DROP_TIME - 0.18s) inside direct user gesture!
   if (videoEl) {
     videoEl.muted = false;
     videoEl.volume = 1;
